@@ -63,12 +63,14 @@ type Module interface {
 ## Output and errors
 
 - `Finding{Module, Severity(info|low|medium|high|critical), Title, Detail, Resource, Remediation}`
-- Global flags: `--output table|json|sarif` (default colored table, respects `NO_COLOR`), `--fail-on <severity>`.
+- Global flags: `--output table|json|sarif` (default colored table, respects `NO_COLOR`), `--fail-on <severity>|none` (default `none`; CI and the timer pass `--fail-on high` explicitly), `--docker-socket <path>` (validated; for rootless Docker).
 - Exit codes: `0` no issues, `1` findings at/above `--fail-on`, `2` runtime error.
 
 ## Discovery
 
-- Docker: official Docker Go SDK over the unix socket; silently skipped if absent.
+- Docker: official Docker Go SDK over a unix socket only (`/var/run/docker.sock` or `--docker-socket`; `DOCKER_HOST` is ignored). The default socket is skipped silently if absent; an explicit one warns.
+- All Docker/Kubernetes HTTP goes through `guardedTransport` (GET/HEAD only, response body size limit).
+- Kubeconfigs with exec/auth-provider plugins are rejected with a clear reason (EKS/GKE are out of scope for now).
 - Kubernetes: `KUBECONFIG`, `~/.kube/config`, `/etc/rancher/k3s/k3s.yaml`, microk8s config, in that order; skipped if none.
 - Non-root: warn (not error) and state which information will be missing.
 

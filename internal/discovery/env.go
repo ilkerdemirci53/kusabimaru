@@ -96,9 +96,25 @@ type Ingress struct {
 	TLS       bool
 }
 
+// Options tunes discovery.
+type Options struct {
+	// DockerSocket is the Docker daemon's unix socket. Empty means
+	// DefaultDockerSocket. Set it for rootless Docker, e.g.
+	// /run/user/1000/docker.sock.
+	DockerSocket string
+}
+
 // Discover inspects the real host. Docker and Kubernetes are skipped quietly
 // when absent; problems worth knowing about end up in Env.Warnings.
-func Discover(ctx context.Context) (*Env, error) {
+func Discover(ctx context.Context, opts Options) (*Env, error) {
+	socket := opts.DockerSocket
+	if socket == "" {
+		socket = DefaultDockerSocket
+	}
+	if err := ValidateSocketPath(socket); err != nil {
+		return nil, err
+	}
+
 	env := &Env{
 		IsRoot: os.Geteuid() == 0,
 		FS:     os.DirFS("/"),
@@ -107,8 +123,11 @@ func Discover(ctx context.Context) (*Env, error) {
 		env.Warnings = append(env.Warnings, nonRootWarning)
 	}
 
-	switch d, closeFn, err := detectDocker(ctx); {
-	case err != nil:
+	// The default socket is skipped silently when absent; a socket the user
+	// asked for explicitly is worth a warning.
+	d, closeFn, err := detectDocker(ctx, socket)
+	switch {
+	case err != nil && opts.DockerSocket != "":
 		env.Warnings = append(env.Warnings, "skipping Docker: "+err.Error())
 	case d != nil:
 		env.Docker = d

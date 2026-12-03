@@ -44,3 +44,5 @@ Goal: notice scheduled jobs that stopped running or keep failing.
   atomically with mode 0644, and support `--uninstall`.
 - `kusabi all` (or `scan`) to run every module in one report.
 - Sign releases (cosign / GitHub artifact attestations) and verify signatures in `install.sh`.
+- Consider replacing client-go (most of the ~28 MB binary) with a minimal REST client that only
+  lists Services and Ingresses, keeping the guarded transport and kubeconfig restrictions.

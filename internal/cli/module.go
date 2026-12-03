@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ilkerdemirci53/kusabimaru/internal/discovery"
 	"github.com/ilkerdemirci53/kusabimaru/internal/module"
 	"github.com/ilkerdemirci53/kusabimaru/internal/report"
 )
@@ -34,7 +35,13 @@ func runModule(ctx context.Context, m module.Module, cfg Config, flags *globalFl
 		return err
 	}
 
-	env, err := cfg.Discover(ctx)
+	if flags.dockerSocket != "" {
+		if err := discovery.ValidateSocketPath(flags.dockerSocket); err != nil {
+			return fmt.Errorf("--docker-socket: %w", err)
+		}
+	}
+
+	env, err := cfg.Discover(ctx, discovery.Options{DockerSocket: flags.dockerSocket})
 	if err != nil {
 		return fmt.Errorf("discovery: %w", err)
 	}

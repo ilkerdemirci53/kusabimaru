@@ -26,15 +26,23 @@ func (m fakeModule) Run(context.Context, *discovery.Env) ([]report.Finding, erro
 
 func run(t *testing.T, m module.Module, discoverErr error, args ...string) (int, string, string) {
 	t.Helper()
+	code, stdout, stderr, _ := runWithOptions(t, m, discoverErr, args...)
+	return code, stdout, stderr
+}
+
+func runWithOptions(t *testing.T, m module.Module, discoverErr error, args ...string) (int, string, string, discovery.Options) {
+	t.Helper()
 	reg, err := module.NewRegistry(m)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
+	var gotOpts discovery.Options
 	root := NewRootCommand(Config{
 		Registry: reg,
 		Build:    BuildInfo{Version: "1.0.0", Commit: "abc123", Date: "2026-01-01"},
-		Discover: func(context.Context) (*discovery.Env, error) {
+		Discover: func(_ context.Context, opts discovery.Options) (*discovery.Env, error) {
+			gotOpts = opts
 			if discoverErr != nil {
 				return nil, discoverErr
 			}
@@ -47,7 +55,14 @@ func run(t *testing.T, m module.Module, discoverErr error, args ...string) (int,
 	})
 	root.SetArgs(args)
 	code := Execute(t.Context(), root, &stderr)
-	return code, stdout.String(), stderr.String()
+	return code, stdout.String(), stderr.String(), gotOpts
+}
+
+func TestDockerSocketFlagIsPassedToDiscovery(t *testing.T) {
+	code, _, stderr, opts := runWithOptions(t, fakeModule{}, nil, "fake", "--docker-socket", "/run/user/1000/docker.sock")
+	if code != ExitOK || opts.DockerSocket != "/run/user/1000/docker.sock" {
+		t.Fatalf("code=%d opts=%+v stderr=%s", code, opts, stderr)
+	}
 }
 
 func TestExitCodes(t *testing.T) {
@@ -61,10 +76,13 @@ func TestExitCodes(t *testing.T) {
 		want        int
 	}{
 		{name: "no findings", module: fakeModule{}, args: []string{"fake"}, want: ExitOK},
-		{name: "below default threshold", module: fakeModule{findings: medium}, args: []string{"fake"}, want: ExitOK},
-		{name: "at default threshold", module: fakeModule{findings: high}, args: []string{"fake"}, want: ExitFindings},
-		{name: "custom threshold", module: fakeModule{findings: medium}, args: []string{"fake", "--fail-on", "medium"}, want: ExitFindings},
-		{name: "fail-on none", module: fakeModule{findings: high}, args: []string{"fake", "--fail-on", "none"}, want: ExitOK},
+		{name: "findings do not fail by default", module: fakeModule{findings: high}, args: []string{"fake"}, want: ExitOK},
+		{name: "below threshold", module: fakeModule{findings: medium}, args: []string{"fake", "--fail-on", "high"}, want: ExitOK},
+		{name: "at threshold", module: fakeModule{findings: high}, args: []string{"fake", "--fail-on", "high"}, want: ExitFindings},
+		{name: "above threshold", module: fakeModule{findings: high}, args: []string{"fake", "--fail-on", "medium"}, want: ExitFindings},
+		{name: "explicit none", module: fakeModule{findings: high}, args: []string{"fake", "--fail-on", "none"}, want: ExitOK},
+		{name: "bad docker socket", module: fakeModule{}, args: []string{"fake", "--docker-socket", "/run/x;y.sock"}, want: ExitFailure},
+		{name: "relative docker socket", module: fakeModule{}, args: []string{"fake", "--docker-socket", "docker.sock"}, want: ExitFailure},
 		{name: "module error", module: fakeModule{findings: high, err: errors.New("boom")}, args: []string{"fake"}, want: ExitFailure},
 		{name: "discovery error", module: fakeModule{}, discoverErr: errors.New("no"), args: []string{"fake"}, want: ExitFailure},
 		{name: "bad output flag", module: fakeModule{}, args: []string{"fake", "-o", "xml"}, want: ExitFailure},
@@ -119,7 +137,7 @@ func TestInstallTimerIsDryRun(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("code = %d", code)
 	}
-	for _, want := range []string{"Dry run", "ExecStart=-/usr/bin/kusabi fake --output json --fail-on none", "OnCalendar=daily", "NoNewPrivileges=yes"} {
+	for _, want := range []string{"Dry run", "ExecStart=-/usr/bin/kusabi fake --output json --fail-on high", "OnCalendar=daily", "NoNewPrivileges=yes"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output missing %q:\n%s", want, stdout)
 		}

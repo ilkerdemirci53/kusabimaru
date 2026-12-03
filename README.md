@@ -35,7 +35,7 @@ kusabi install-timer      # preview the systemd timer that runs checks periodica
 
 kusabi is read-only: it never changes your system. Run it with `sudo` for a complete report; without root it warns and skips what it cannot read (process names, UFW rules, the Docker socket, k3s/microk8s kubeconfigs).
 
-`--fail-on <severity>` (default `high`, or `none`) sets the exit code: `0` no findings at that level, `1` findings at or above it, `2` runtime error. Colors follow [`NO_COLOR`](https://no-color.org).
+By default kusabi exits `0` whenever it runs successfully. In CI or scripts add `--fail-on <severity>` (e.g. `--fail-on high`) to exit `1` when a finding is at or above that level; `2` always means a runtime error. Colors follow [`NO_COLOR`](https://no-color.org). For rootless Docker pass `--docker-socket /run/user/<uid>/docker.sock`.
 
 ## Contributing
 

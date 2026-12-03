@@ -35,7 +35,7 @@ type BuildInfo struct {
 type Config struct {
 	Registry   *module.Registry
 	Build      BuildInfo
-	Discover   func(context.Context) (*discovery.Env, error)
+	Discover   func(context.Context, discovery.Options) (*discovery.Env, error)
 	Executable func() (string, error)
 	Getenv     func(string) string
 	Stdout     io.Writer
@@ -58,8 +58,9 @@ func (e *ExitError) Error() string {
 func (e *ExitError) Unwrap() error { return e.Err }
 
 type globalFlags struct {
-	output string
-	failOn string
+	output       string
+	failOn       string
+	dockerSocket string
 }
 
 // NewRootCommand returns the kusabi root command.
@@ -78,8 +79,10 @@ func NewRootCommand(cfg Config) *cobra.Command {
 
 	pf := root.PersistentFlags()
 	pf.StringVarP(&flags.output, "output", "o", string(report.FormatTable), "output format: table, json or sarif")
-	pf.StringVar(&flags.failOn, "fail-on", "high",
+	pf.StringVar(&flags.failOn, "fail-on", "none",
 		"exit with code 1 if a finding has at least this severity: info, low, medium, high, critical or none")
+	pf.StringVar(&flags.dockerSocket, "docker-socket", "",
+		"Docker daemon unix socket (default "+discovery.DefaultDockerSocket+"; rootless Docker: /run/user/<uid>/docker.sock)")
 
 	for _, m := range cfg.Registry.All() {
 		root.AddCommand(newModuleCommand(m, cfg, flags))

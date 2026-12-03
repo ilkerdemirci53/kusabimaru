@@ -17,7 +17,7 @@ import (
 const (
 	RuleHostListener       = "ports/host-listener"
 	RuleDockerPublished    = "ports/docker-published"
-	RuleDockerUFWBypass    = "ports/docker-ufw-bypass" // #nosec G101 -- rule identifier, not a credential
+	RuleDockerIgnoresUFW   = "ports/docker-ufw-bypass"
 	RuleK8sNodePort        = "ports/k8s-nodeport"
 	RuleK8sLoadBalancer    = "ports/k8s-loadbalancer"
 	RuleK8sIngress         = "ports/k8s-ingress"
@@ -142,7 +142,7 @@ func containerFinding(g *containerPort, verdict firewall.Verdict) report.Finding
 	f := report.Finding{Module: name, Rule: RuleDockerPublished, Resource: resource}
 	switch verdict {
 	case firewall.VerdictDenied:
-		f.Rule = RuleDockerUFWBypass
+		f.Rule = RuleDockerIgnoresUFW
 		f.Severity = report.SeverityHigh
 		f.Title = fmt.Sprintf("Docker exposes %s although UFW does not allow it", g.key)
 		f.Detail = published + " UFW is active and does not allow this port, but Docker publishes ports with its own iptables rules " +

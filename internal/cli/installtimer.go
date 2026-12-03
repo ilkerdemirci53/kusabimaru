@@ -55,8 +55,9 @@ func binaryPath(executable func() (string, error)) string {
 func writeTimerPlan(w io.Writer, bin string, modules []string) error {
 	var exec strings.Builder
 	for _, m := range modules {
-		// "-" keeps one failing module from skipping the rest.
-		fmt.Fprintf(&exec, "ExecStart=-%s %s --output json --fail-on none\n", bin, m)
+		// "-" keeps one module with findings from skipping the rest; systemd
+		// still logs every non-zero exit status in the journal.
+		fmt.Fprintf(&exec, "ExecStart=-%s %s --output json --fail-on high\n", bin, m)
 	}
 
 	service := fmt.Sprintf(`[Unit]

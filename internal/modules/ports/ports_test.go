@@ -195,7 +195,7 @@ func TestBypassFindingExplainsDockerChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(findings) != 1 || findings[0].Rule != RuleDockerUFWBypass {
+	if len(findings) != 1 || findings[0].Rule != RuleDockerIgnoresUFW {
 		t.Fatalf("unexpected findings: %v", summarize(findings))
 	}
 	f := findings[0]

@@ -21,6 +21,7 @@ const (
 	kubePageSize       = 500
 	maxKubeObjects     = 20000
 	maxKubeconfigBytes = 1 << 20
+	maxKubeBody        = 64 << 20 // per response; lists are paginated
 
 	k3sKubeconfig      = "/etc/rancher/k3s/k3s.yaml"
 	microk8sKubeconfig = "/var/snap/microk8s/current/credentials/client.config"
@@ -102,7 +103,8 @@ func restConfig(path string) (*rest.Config, error) {
 	}
 	// Exec and auth-provider plugins would make kusabi run arbitrary commands.
 	if cfg.ExecProvider != nil || cfg.AuthProvider != nil {
-		return nil, fmt.Errorf("uses an exec or auth-provider credential plugin, which kusabi does not run")
+		return nil, fmt.Errorf("uses an exec or auth-provider credential plugin (typical for EKS, GKE and AKS); " +
+			"kusabi never runs external credential commands, so use a kubeconfig with a client certificate or token (as k3s and microk8s provide)")
 	}
 	if !strings.HasPrefix(cfg.Host, "https://") {
 		return nil, fmt.Errorf("API server must use https")
@@ -113,7 +115,9 @@ func restConfig(path string) (*rest.Config, error) {
 
 	cfg.Timeout = kubeTimeout
 	cfg.UserAgent = "kusabi"
-	cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper { return readOnlyTransport{next: rt} }
+	cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
+		return guardedTransport{next: rt, maxBody: maxKubeBody}
+	}
 	return cfg, nil
 }
 
