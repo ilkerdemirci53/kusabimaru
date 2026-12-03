@@ -73,6 +73,9 @@ type Options struct {
 	ShowAll bool
 	// Details adds the full explanation of every finding to table output.
 	Details bool
+	// HideVerify leaves out the reachability hints (Verify lines and the
+	// nmap summary), e.g. for output that goes to a log instead of a person.
+	HideVerify bool
 }
 
 // Render writes the report to w in the given format. Every text field is

@@ -74,6 +74,9 @@ func runModules(ctx context.Context, command string, mods []module.Module, cfg C
 		// A placeholder module run on its own must still say it is not implemented.
 		ShowAll: flags.all || (len(mods) == 1 && !mods[0].Ready()),
 		Details: flags.details,
+		// Reachability hints are for a person at a terminal, not for logs
+		// such as the timer's journal.
+		HideVerify: notifyOpts != nil || !cfg.isTerminal(cfg.Stdout),
 	}
 	if err := report.Render(cfg.Stdout, format, rep, opts); err != nil {
 		return fmt.Errorf("render: %w", err)

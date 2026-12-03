@@ -303,13 +303,20 @@ func TestScanNotify(t *testing.T) {
 	if len(h.sent) != 1 || len(h.sent[0].New) != 1 || h.sent[0].Hostname != "vps1" {
 		t.Fatalf("sent = %+v", h.sent)
 	}
+	// One line per notifier for the journal, nothing else.
+	if h.stderr.String() != "fake: sent (1 new, 0 resolved)\n" {
+		t.Fatalf("stderr = %q", h.stderr.String())
+	}
 	// Same findings again: no new message.
 	if h.run(t, "scan", "--notify"); len(h.sent) != 1 {
 		t.Fatalf("duplicate notification, sent = %d", len(h.sent))
 	}
-	// Without --notify nothing is sent even when findings change.
-	if h.run(t, "scan"); len(h.sent) != 1 {
-		t.Fatal("sent without --notify")
+	if h.stderr.String() != "fake: nothing new\n" {
+		t.Fatalf("stderr = %q", h.stderr.String())
+	}
+	// Without --notify nothing is sent or logged.
+	if h.run(t, "scan"); len(h.sent) != 1 || h.stderr.Len() != 0 {
+		t.Fatalf("sent without --notify: %q", h.stderr.String())
 	}
 	// Threshold above the finding: no message.
 	if h.run(t, "scan", "--notify", "--notify-on", "critical"); len(h.sent) != 1 {
@@ -331,8 +338,8 @@ func TestScanNotifyFailureKeepsExitCode(t *testing.T) {
 	if code := h.run(t, "scan", "--notify"); code != ExitOK {
 		t.Fatalf("notification failure changed exit code to %d", code)
 	}
-	if !strings.Contains(h.stderr.String(), "! notify:") {
-		t.Fatalf("expected a warning, got %q", h.stderr.String())
+	if h.stderr.String() != "fake: failed (post [redacted]: 403)\n" {
+		t.Fatalf("expected one log line, got %q", h.stderr.String())
 	}
 	h.assertNoSecret(t)
 

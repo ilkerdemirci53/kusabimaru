@@ -127,6 +127,18 @@ func TestVerifySummaryWrapsLongPortLists(t *testing.T) {
 	}
 }
 
+func TestHideVerify(t *testing.T) {
+	r := verifyReport(&Probe{Host: "198.51.100.7", Port: 10250, Proto: "tcp"}, &Probe{Host: "198.51.100.7", Port: 8472, Proto: "udp"})
+	for _, details := range []bool{false, true} {
+		out := renderString(t, r, Options{Width: 100, Details: details, HideVerify: true})
+		for _, s := range []string{"Verify", "nmap", "nc -zv"} {
+			if strings.Contains(out, s) {
+				t.Errorf("details=%v: %q in:\n%s", details, s, out)
+			}
+		}
+	}
+}
+
 func TestVerifyIsTerminalOnly(t *testing.T) {
 	r := verifyReport(&Probe{Host: "198.51.100.7", Port: 10250, Proto: "tcp"})
 	for _, format := range []Format{FormatJSON, FormatSARIF} {

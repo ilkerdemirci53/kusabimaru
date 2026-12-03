@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/ilkerdemirci53/kusabimaru/internal/report"
 )
@@ -20,10 +21,20 @@ type Entry struct {
 	Severity report.Severity `json:"severity"`
 	Title    string          `json:"title"`
 	Resource string          `json:"resource"`
+	// Short form for messages about resolved findings (Finding.Summary).
+	Key    string `json:"key,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Source string `json:"source,omitempty"`
+}
+
+func newEntry(f report.Finding) Entry {
+	return Entry{Module: f.Module, Rule: f.Rule, Severity: f.Severity, Title: f.Title, Resource: f.Resource,
+		Key: f.Summary.Key, Name: f.Summary.Name, Source: f.Summary.Source}
 }
 
 func (e Entry) finding() report.Finding {
-	return report.Finding{Module: e.Module, Rule: e.Rule, Severity: e.Severity, Title: e.Title, Resource: e.Resource}
+	return report.Finding{Module: e.Module, Rule: e.Rule, Severity: e.Severity, Title: e.Title, Resource: e.Resource,
+		Summary: report.Summary{Key: e.Key, Name: e.Name, Source: e.Source}}
 }
 
 // Fingerprint identifies a finding across runs by its rule and resource, so
@@ -43,21 +54,43 @@ type DispatchOptions struct {
 	Hostname string
 }
 
+// Outcome is what one configured notifier did in a run.
+type Outcome struct {
+	Notifier      string
+	Sent          bool
+	New, Resolved int
+	// Err is the delivery failure, secrets already redacted.
+	Err error
+}
+
+// String is the one-line log entry, e.g. "slack: sent (1 new, 0 resolved)".
+func (o Outcome) String() string {
+	switch {
+	case o.Err != nil:
+		msg := strings.TrimPrefix(o.Err.Error(), o.Notifier+": ")
+		return fmt.Sprintf("%s: failed (%s)", o.Notifier, report.Sanitize(msg))
+	case o.Sent:
+		return fmt.Sprintf("%s: sent (%d new, %d resolved)", o.Notifier, o.New, o.Resolved)
+	default:
+		return o.Notifier + ": nothing new"
+	}
+}
+
 // Dispatch sends new and resolved findings at or above the threshold to
-// every configured notifier, once per change. The returned errors are
-// warnings for the user, with secrets already redacted; they never mean the
-// scan failed.
-func Dispatch(ctx context.Context, store *Store, providers []Provider, client *http.Client, opts DispatchOptions) []error {
+// every configured notifier, once per change, and returns one outcome per
+// configured notifier. The returned errors are other warnings for the user
+// (unusable files, unknown notifiers); none of it means the scan failed.
+func Dispatch(ctx context.Context, store *Store, providers []Provider, client *http.Client, opts DispatchOptions) ([]Outcome, []error) {
 	cfg, err := store.LoadConfig()
 	if err != nil {
-		return []error{fmt.Errorf("not sending notifications: %w", err)}
+		return nil, []error{fmt.Errorf("not sending notifications: %w", err)}
 	}
 	if len(cfg.Notifiers) == 0 {
-		return nil
+		return nil, nil
 	}
 	state, err := store.LoadState()
 	if err != nil {
-		return []error{fmt.Errorf("not sending notifications: %w", err)}
+		return nil, []error{fmt.Errorf("not sending notifications: %w", err)}
 	}
 
 	current := map[string]Entry{}
@@ -75,11 +108,12 @@ func Dispatch(ctx context.Context, store *Store, providers []Provider, client *h
 		if _, dup := current[fp]; dup {
 			continue
 		}
-		current[fp] = Entry{Module: f.Module, Rule: f.Rule, Severity: f.Severity, Title: f.Title, Resource: f.Resource}
+		current[fp] = newEntry(f)
 		currentFindings = append(currentFindings, f)
 	}
 
 	var warnings []error
+	var outcomes []Outcome
 	known := map[string]bool{}
 	changed := false
 	for _, p := range providers {
@@ -94,6 +128,7 @@ func Dispatch(ctx context.Context, store *Store, providers []Provider, client *h
 		prev := state.Notifiers[name]
 		added, resolved := diff(prev, present, currentFindings, opts.Complete)
 		if len(added) == 0 && len(resolved) == 0 {
+			outcomes = append(outcomes, Outcome{Notifier: name})
 			// Nothing to send, but findings that were accepted or dropped
 			// below the threshold are forgotten, so they are reported again
 			// if they come back.
@@ -103,16 +138,21 @@ func Dispatch(ctx context.Context, store *Store, providers []Provider, client *h
 			}
 			continue
 		}
+		o := Outcome{Notifier: name, New: len(added), Resolved: len(resolved)}
 		n, err := p.New(settings, client)
 		if err != nil {
-			warnings = append(warnings, Redact(fmt.Errorf("%s: invalid configuration: %w", name, err), secrets...))
+			o.Err = Redact(fmt.Errorf("invalid configuration: %w", err), secrets...)
+			outcomes = append(outcomes, o)
 			continue
 		}
 		r := Report{Hostname: opts.Hostname, Threshold: opts.Threshold, New: added, Resolved: resolved}
 		if err := n.Send(ctx, r); err != nil {
-			warnings = append(warnings, Redact(fmt.Errorf("%s: %w", name, err), secrets...))
+			o.Err = Redact(err, secrets...)
+			outcomes = append(outcomes, o)
 			continue
 		}
+		o.Sent = true
+		outcomes = append(outcomes, o)
 
 		next := make(map[string]Entry, len(current))
 		for fp, e := range current {
@@ -143,7 +183,7 @@ func Dispatch(ctx context.Context, store *Store, providers []Provider, client *h
 			warnings = append(warnings, fmt.Errorf("could not save notification state: %w", err))
 		}
 	}
-	return warnings
+	return outcomes, warnings
 }
 
 // diff compares the previous notification with this scan. A finding is only
@@ -219,6 +259,20 @@ func Remove(store *Store, name string) (bool, error) {
 		return true, err
 	}
 	return true, forget(store, name)
+}
+
+// SetMOTD stores the login summary settings; nil removes them. Notifier
+// settings are kept.
+func SetMOTD(store *Store, m *MOTDSettings) error {
+	cfg, err := store.LoadConfig()
+	if err != nil {
+		return err
+	}
+	if cfg.MOTD == nil && m == nil {
+		return nil
+	}
+	cfg.MOTD = m
+	return store.SaveConfig(cfg)
 }
 
 // Configured returns the names of configured providers, never their settings.

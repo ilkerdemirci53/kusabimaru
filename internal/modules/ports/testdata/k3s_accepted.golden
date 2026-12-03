@@ -5,8 +5,8 @@ kusabi ports · k3s-node-1
 ! The acceptance of ports/host-listener · host 0.0.0.0:22,[::]:22 (sshd) expires on 2026-12-20 (in
   17 days).
 ! Stale acceptance: ports/docker-ufw-bypass · container old-db 0.0.0.0:5432->5432/tcp matches no
-  finding; remove it with: kusabi accept remove --rule ports/docker-ufw-bypass --resource "container
-  old-db 0.0.0.0:5432->5432/tcp"
+  finding; remove it with: kusabi accept remove --id "ports/docker-ufw-bypass · container old-db
+  0.0.0.0:5432->5432/tcp"
 
 CRITICAL (2)
   8472/udp    flannel VXLAN    kernel socket   all interfaces
@@ -34,8 +34,10 @@ How to fix
   Metrics exporters               Allow only your Prometheus server
 
 Accepted (2)
-  ports/k8s-nodeport · k8s service perapole-dev/redis-nodeport 30379/tcp->6379 —… (until 2027-06-01)
-  ports/host-listener · host 0.0.0.0:22,[::]:22 (sshd) — Key-only auth, fail2ban (until 2026-12-20)
+  30379/tcp   Redis   NodePort   perapole-dev/redis-nodeport
+    accepted until 2027-06-01 · Only reachable via VPN IP (Hetzner Cloud Firewall)
+  22/tcp      SSH     sshd       all interfaces
+    accepted until 2026-12-20 · Key-only auth, fail2ban
 
 Verify from outside (a network not on your allowlist):
   nmap -Pn -p 6443,9100,10250,30432 198.51.100.7

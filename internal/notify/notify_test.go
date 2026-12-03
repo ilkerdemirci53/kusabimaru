@@ -215,7 +215,7 @@ func TestDispatch(t *testing.T) {
 			}
 			for i, r := range tt.runs {
 				var sent []Report
-				warnings := Dispatch(t.Context(), s, []Provider{fakeProvider{sent: &sent}}, nil, DispatchOptions{
+				outcomes, warnings := Dispatch(t.Context(), s, []Provider{fakeProvider{sent: &sent}}, nil, DispatchOptions{
 					Findings: r.findings, Threshold: report.SeverityHigh, Complete: r.complete, Hostname: "vps1",
 				})
 				if len(warnings) != 0 {
@@ -223,6 +223,10 @@ func TestDispatch(t *testing.T) {
 				}
 				if (len(sent) == 1) != r.wantSent {
 					t.Fatalf("run %d: sent %d messages, wantSent %v", i, len(sent), r.wantSent)
+				}
+				want := Outcome{Notifier: "fake", Sent: r.wantSent, New: r.wantNew, Resolved: r.wantResolved}
+				if len(outcomes) != 1 || outcomes[0] != want {
+					t.Fatalf("run %d: outcomes %+v, want %+v", i, outcomes, want)
 				}
 				if r.wantSent && (len(sent[0].New) != r.wantNew || len(sent[0].Resolved) != r.wantResolved || sent[0].Hostname != "vps1") {
 					t.Fatalf("run %d: report %+v", i, sent[0])
@@ -239,11 +243,11 @@ func TestDispatch(t *testing.T) {
 func TestDispatchWithoutConfigIsSilent(t *testing.T) {
 	s := testStore(t)
 	var sent []Report
-	warnings := Dispatch(t.Context(), s, []Provider{fakeProvider{sent: &sent}}, nil, DispatchOptions{
+	outcomes, warnings := Dispatch(t.Context(), s, []Provider{fakeProvider{sent: &sent}}, nil, DispatchOptions{
 		Findings: []report.Finding{finding("r", "x", report.SeverityCritical)}, Threshold: report.SeverityHigh, Complete: true,
 	})
-	if len(warnings) != 0 || len(sent) != 0 {
-		t.Fatalf("warnings=%v sent=%d", warnings, len(sent))
+	if len(warnings) != 0 || len(sent) != 0 || len(outcomes) != 0 {
+		t.Fatalf("warnings=%v sent=%d outcomes=%v", warnings, len(sent), outcomes)
 	}
 	if _, err := os.Stat(s.StateDir); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal("state directory must not be created without a config")
@@ -258,12 +262,13 @@ func TestDispatchFailureRedactsAndRetries(t *testing.T) {
 	opts := DispatchOptions{Findings: []report.Finding{finding("r", "x", report.SeverityHigh)}, Threshold: report.SeverityHigh, Complete: true}
 
 	var sent []Report
-	warnings := Dispatch(t.Context(), s, []Provider{fakeProvider{sent: &sent, sendErr: true}}, nil, opts)
-	if len(warnings) != 1 {
-		t.Fatalf("warnings = %v", warnings)
+	outcomes, warnings := Dispatch(t.Context(), s, []Provider{fakeProvider{sent: &sent, sendErr: true}}, nil, opts)
+	if len(warnings) != 0 || len(outcomes) != 1 || outcomes[0].Err == nil || outcomes[0].Sent {
+		t.Fatalf("outcomes = %+v, warnings = %v", outcomes, warnings)
 	}
-	if strings.Contains(warnings[0].Error(), hookURL) || !strings.Contains(warnings[0].Error(), "[redacted]") {
-		t.Fatalf("warning not redacted: %v", warnings[0])
+	line := outcomes[0].String()
+	if strings.Contains(line, hookURL) || !strings.Contains(line, "[redacted]") || !strings.HasPrefix(line, "fake: failed (") {
+		t.Fatalf("failure not redacted: %q", line)
 	}
 	// The failed delivery is not remembered, so the next run retries.
 	if Dispatch(t.Context(), s, []Provider{fakeProvider{sent: &sent}}, nil, opts); len(sent) != 1 {
@@ -278,7 +283,7 @@ func TestDispatchRefusesInsecureConfig(t *testing.T) {
 	}
 	chmod(t, s.ConfigPath(), 0o644)
 	var sent []Report
-	warnings := Dispatch(t.Context(), s, []Provider{fakeProvider{sent: &sent}}, nil, DispatchOptions{
+	_, warnings := Dispatch(t.Context(), s, []Provider{fakeProvider{sent: &sent}}, nil, DispatchOptions{
 		Findings: []report.Finding{finding("r", "x", report.SeverityHigh)}, Threshold: report.SeverityHigh, Complete: true,
 	})
 	if len(sent) != 0 || len(warnings) != 1 || !errors.Is(warnings[0], ErrInsecure) {
@@ -361,6 +366,24 @@ func TestRedact(t *testing.T) {
 	}
 }
 
+func TestOutcomeString(t *testing.T) {
+	tests := []struct {
+		o    Outcome
+		want string
+	}{
+		{Outcome{Notifier: "slack", Sent: true, New: 1}, "slack: sent (1 new, 0 resolved)"},
+		{Outcome{Notifier: "slack", Sent: true, New: 2, Resolved: 3}, "slack: sent (2 new, 3 resolved)"},
+		{Outcome{Notifier: "slack"}, "slack: nothing new"},
+		{Outcome{Notifier: "slack", New: 1, Err: errors.New("slack: webhook returned HTTP 403")}, "slack: failed (webhook returned HTTP 403)"},
+		{Outcome{Notifier: "slack", Err: errors.New("post\n\x1b[2Jx")}, "slack: failed (post [2Jx)"},
+	}
+	for _, tt := range tests {
+		if got := tt.o.String(); got != tt.want {
+			t.Errorf("got %q, want %q", got, tt.want)
+		}
+	}
+}
+
 // Accepted findings are not sent; accepting a notified finding does not
 // report it as resolved, and an expired acceptance is reported as new.
 func TestDispatchSkipsAcceptedFindings(t *testing.T) {
@@ -371,7 +394,7 @@ func TestDispatchSkipsAcceptedFindings(t *testing.T) {
 	var sent []Report
 	dispatch := func(findings ...report.Finding) {
 		t.Helper()
-		if w := Dispatch(t.Context(), s, []Provider{fakeProvider{sent: &sent}}, nil, DispatchOptions{
+		if _, w := Dispatch(t.Context(), s, []Provider{fakeProvider{sent: &sent}}, nil, DispatchOptions{
 			Findings: findings, Threshold: report.SeverityHigh, Complete: true, Hostname: "vps1"}); len(w) > 0 {
 			t.Fatal(w)
 		}

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -138,11 +137,10 @@ func requireRoot(cfg Config, why string) error {
 // promptSettings reads every field of p. Secrets are read without echo on a
 // terminal; otherwise one line per field is read from in.
 func promptSettings(p notify.Provider, in io.Reader, prompt io.Writer) (notify.Settings, error) {
-	reader := bufio.NewReader(io.LimitReader(in, int64(maxSecretBytes*len(p.Fields())+len(p.Fields()))))
 	settings := notify.Settings{}
 	for _, f := range p.Fields() {
 		_, _ = fmt.Fprintf(prompt, "%s: ", f.Prompt)
-		value, err := readValue(in, reader, f.Secret)
+		value, err := readValue(in, f.Secret)
 		_, _ = fmt.Fprintln(prompt)
 		if err != nil {
 			return nil, fmt.Errorf("reading %s: %w", f.Key, err)
@@ -156,23 +154,20 @@ func promptSettings(p notify.Provider, in io.Reader, prompt io.Writer) (notify.S
 	return settings, nil
 }
 
-func readValue(in io.Reader, reader *bufio.Reader, secret bool) (string, error) {
+func readValue(in io.Reader, secret bool) (string, error) {
 	if f, ok := in.(*os.File); ok && secret {
 		fd := int(f.Fd()) // #nosec G115 -- file descriptors always fit in int
 		if term.IsTerminal(fd) {
 			b, err := term.ReadPassword(fd)
+			if len(b) > maxSecretBytes {
+				return "", errors.New("value is too long")
+			}
 			return string(b), err
 		}
 	}
-	line, err := reader.ReadString('\n')
-	if errors.Is(err, io.EOF) && line != "" {
-		err = nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if len(line) > maxSecretBytes {
+	line, err := readLine(in, maxSecretBytes)
+	if errors.Is(err, errLineTooLong) {
 		return "", errors.New("value is too long")
 	}
-	return line, nil
+	return line, err
 }

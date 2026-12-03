@@ -52,7 +52,26 @@ type Entry struct {
 }
 
 // ID is the "<rule> · <resource>" form shown by kusabi.
-func (e Entry) ID() string { return e.Rule + " · " + e.Resource }
+func (e Entry) ID() string { return e.Rule + IDSeparator + e.Resource }
+
+// IDSeparator separates rule and resource in an ID.
+const IDSeparator = " · "
+
+// ParseID splits an ID as printed on the ID line of --details ("ID" label
+// optional) into rule and resource. The rule never contains the separator,
+// so the first one splits.
+func ParseID(id string) (rule, resource string, err error) {
+	id = strings.TrimSpace(id)
+	if rest, ok := strings.CutPrefix(id, "ID "); ok {
+		id = strings.TrimSpace(rest)
+	}
+	rule, resource, ok := strings.Cut(id, IDSeparator)
+	rule, resource = strings.TrimSpace(rule), strings.TrimSpace(resource)
+	if !ok || rule == "" || resource == "" {
+		return "", "", fmt.Errorf("invalid ID %q (want \"<rule> · <resource>\" as on the ID line of --details)", report.Sanitize(id))
+	}
+	return rule, resource, nil
+}
 
 // Module is the module the entry's rule belongs to ("ports" for
 // "ports/host-listener").
@@ -308,24 +327,49 @@ func (s *Store) Add(e Entry, now time.Time) error {
 	return s.write(doc)
 }
 
-// Remove deletes every entry, valid or not, with this rule and resource. It
-// reports whether one was found.
-func (s *Store) Remove(rule, resource string) (bool, error) {
+// Has reports whether the file has an entry, valid or not, with this rule
+// and resource.
+func (s *Store) Has(rule, resource string) (bool, error) {
+	_, seq, err := s.load()
+	if err != nil || seq == nil {
+		return false, err
+	}
+	for _, item := range seq.Content {
+		if sameEntry(item, rule, resource) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func sameEntry(item *yaml.Node, rule, resource string) bool {
+	v, err := entryFields(item)
+	return err == nil && v["rule"] == rule && v["resource"] == resource
+}
+
+func (s *Store) load() (*yaml.Node, *yaml.Node, error) {
 	data, err := s.readForEdit()
 	if err != nil {
-		return false, err
+		return nil, nil, err
 	}
 	doc, seq, err := decode(data)
 	if err != nil {
-		return false, fmt.Errorf("%s: %w (fix the file first)", s.Path(), err)
+		return nil, nil, fmt.Errorf("%s: %w (fix the file first)", s.Path(), err)
 	}
-	if seq == nil {
-		return false, nil
+	return doc, seq, nil
+}
+
+// Remove deletes every entry, valid or not, with this rule and resource. It
+// reports whether one was found.
+func (s *Store) Remove(rule, resource string) (bool, error) {
+	doc, seq, err := s.load()
+	if err != nil || seq == nil {
+		return false, err
 	}
 	kept := seq.Content[:0]
 	removed := false
 	for _, item := range seq.Content {
-		if v, err := entryFields(item); err == nil && v["rule"] == rule && v["resource"] == resource {
+		if sameEntry(item, rule, resource) {
 			removed = true
 			continue
 		}
@@ -408,8 +452,8 @@ func Apply(sections []report.Section, entries []Entry, checked func(module strin
 	for i, e := range entries {
 		switch statuses[i] {
 		case Stale:
-			notes = append(notes, fmt.Sprintf("Stale acceptance: %s matches no finding; remove it with: kusabi accept remove --rule %s --resource %q",
-				e.ID(), e.Rule, e.Resource))
+			notes = append(notes, fmt.Sprintf("Stale acceptance: %s matches no finding; remove it with: kusabi accept remove --id %q",
+				e.ID(), e.ID()))
 			continue
 		case ExpiringSoon:
 			notes = append(notes, fmt.Sprintf("The acceptance of %s expires on %s (in %s).", e.ID(), e.Expires, days(e.DaysLeft(now))))

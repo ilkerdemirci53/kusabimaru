@@ -65,6 +65,8 @@ main() {
 
 	log "Installed ${INSTALL_DIR}/${BINARY}"
 	"${INSTALL_DIR}/${BINARY}" version
+	# Nothing is enabled automatically; setup asks first.
+	printf '%s\n' "Run 'sudo kusabi setup' to enable daily checks and notifications."
 }
 
 fetch() {

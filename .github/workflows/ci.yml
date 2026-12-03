@@ -36,7 +36,9 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go mod verify
-      - run: make test TESTFLAGS=-race
+      - run: make test
+      # go test -race ./... (the runner has gcc for cgo)
+      - run: make test-race
       - run: make build GOARCH=amd64
       - run: make build GOARCH=arm64
 

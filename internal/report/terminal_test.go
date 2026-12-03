@@ -328,19 +328,41 @@ func TestAcceptedSection(t *testing.T) {
 	out := renderString(t, r, Options{Width: 100})
 	for _, want := range []string{
 		"HIGH (1)\n  30432/tcp",
-		"Accepted (2)\n  ports/x · host 30379/tcp — Only reachable via VPN (until 2027-06-01)\n  ports/x · host 80/tcp — Expected (until 2027-01-01)\n",
+		"Accepted (2)\n" +
+			"  30379/tcp   Redis     NodePort       dev/redis\n" +
+			"    accepted until 2027-06-01 · Only reachable via VPN\n" +
+			"  80/tcp      traefik   LoadBalancer   kube-system/traefik\n" +
+			"    accepted until 2027-01-01 · Expected\n\n",
 		"4 findings · 2 accepted · run with --details",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "30379/tcp   Redis") || strings.Contains(out, "+ 1 info") {
+	open, _, _ := strings.Cut(out, "Accepted (2)")
+	if strings.Contains(open, "30379/tcp") || strings.Contains(out, "+ 1 info") {
 		t.Errorf("accepted findings must not be listed with the open ones:\n%s", out)
 	}
+	if strings.Contains(out, "ID ") {
+		t.Errorf("the ID is only shown with --details:\n%s", out)
+	}
 	colored := renderString(t, r, Options{Width: 100, Color: true})
-	if !strings.Contains(colored, "\x1b[2m  ports/x · host 30379/tcp — Only reachable") {
-		t.Errorf("accepted lines must be dim:\n%q", colored)
+	// The row looks like an open finding's row; only the acceptance line is dim.
+	if !strings.Contains(colored, "\x1b[36m30379/tcp\x1b[0m") || !strings.Contains(colored, "\x1b[2m    accepted until 2027-06-01 · Only reachable via VPN\x1b[0m") {
+		t.Errorf("accepted styling:\n%q", colored)
+	}
+
+	details := renderString(t, r, Options{Width: 100, Details: true})
+	if !strings.Contains(details, "    accepted until 2027-06-01 · Only reachable via VPN\n    ID     ports/x · host 30379/tcp\n") {
+		t.Errorf("--details must show the full ID:\n%s", details)
+	}
+
+	// Only the reason is shortened, never the row, the date or the ID.
+	long := Report{Command: "ports", Sections: []Section{{Module: "ports", Findings: []Finding{fs[1]}}}}
+	long.Sections[0].Findings[0].Accepted = &Acceptance{Reason: strings.Repeat("very long reason ", 10), Expires: "2027-06-01"}
+	narrow := renderString(t, long, Options{Width: 60})
+	if !strings.Contains(narrow, "  30379/tcp   Redis   NodePort   dev/redis\n    accepted until 2027-06-01 · very long reason very long …\n") {
+		t.Errorf("long reason:\n%s", narrow)
 	}
 
 	only := Report{Command: "ports", Sections: []Section{{Module: "ports", OK: "No exposed ports found", Findings: []Finding{fs[1]}}}}

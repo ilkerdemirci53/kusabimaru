@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path/filepath"
 
+	"github.com/ilkerdemirci53/kusabimaru/internal/report"
 	"github.com/ilkerdemirci53/kusabimaru/internal/securefile"
 )
 
@@ -45,9 +46,16 @@ func (s *Store) ConfigPath() string { return filepath.Join(s.ConfigDir, configFi
 // StatePath is the state file location.
 func (s *Store) StatePath() string { return filepath.Join(s.StateDir, stateFile) }
 
-// Config is the notifier configuration.
+// Config is kusabi's configuration: the notifiers and the login summary
+// settings.
 type Config struct {
 	Notifiers map[string]Settings `json:"notifiers,omitempty"`
+	MOTD      *MOTDSettings       `json:"motd,omitempty"`
+}
+
+// MOTDSettings configures the login summary ("kusabi motd install").
+type MOTDSettings struct {
+	MinSeverity report.Severity `json:"min_severity"`
 }
 
 // LoadConfig returns the config, or an empty one when none exists.

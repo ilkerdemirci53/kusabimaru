@@ -8,6 +8,7 @@ Please read [CLAUDE.md](CLAUDE.md) for the project rules (security first, read-o
 ```bash
 make build      # static linux binary ./kusabi
 make test       # unit tests (no Docker or Kubernetes needed)
+make test-race  # unit tests with the race detector (CI runs it; needs gcc)
 make lint       # golangci-lint, including gosec
 make vuln       # govulncheck
 sudo make install    # copy ./kusabi to /usr/local/bin/kusabi (mode 0755); PREFIX changes the target
@@ -23,9 +24,16 @@ Terminal output is checked with golden files. After an intended change to the la
 `go test ./internal/modules/ports ./internal/modules/kernel ./internal/motd -run 'TestGolden|TestScript|TestSummary|TestStale' -update`
 and review the diff in `testdata/`.
 
-Run the race detector with `make test TESTFLAGS=-race`; it needs a C compiler
+`make test-race` (`go test -race ./...`, also run in CI) needs cgo and a C compiler
 (`sudo apt install gcc`). Without one, use the Go image:
-`docker run --rm -v "$PWD:/src:ro" -w /src golang:1.27 go test -race ./...`.
+`docker run --rm -v "$PWD:/src:ro" -w /src golang:1.27 make test-race`.
+
+Commands that change the system (`setup`, `install-timer`, `notify`, `accept`, `motd`) require root,
+print what they will do and ask through `Config.confirmAction` / `Config.prompter` (stdin is read
+line by line, so several prompts can share it). Without a terminal they never assume an answer:
+the user passes `--yes` or explicit flags. Tests drive them with `Config.StdinIsTerminal` and a
+`strings.Reader` as stdin. The only external command is `systemctl` (`internal/timer`, fixed
+absolute path, fixed arguments); tests replace it with a fake `timer.Runner`.
 
 Every change goes into [CHANGELOG.md](CHANGELOG.md) under "Unreleased".
 
@@ -46,10 +54,11 @@ Every change goes into [CHANGELOG.md](CHANGELOG.md) under "Unreleased".
      `Risk` (why this kind of issue is dangerous, 1-2 sentences), a `Why` (what makes it apply
      on this host: firewall state, bind address, ...), an actionable `Remediation` and a
      stable `Resource`. `Rule` and `Resource` together are the finding's ID: users accept a
-     finding with them (`kusabi accept add`), so do not put changing data (counters, times)
-     in the resource. Do not repeat a sentence across `Risk` and `Why`. Fill `Summary`
+     finding with them (`kusabi accept add --id`, which checks the ID against a fresh run of
+     your module), so do not put changing data (counters, times) in the resource. Do not repeat a sentence across `Risk` and `Why`. Fill `Summary`
      (`Key`, `Name`, `Source`, `Location`, `FixTopic`, `Fix`) for the one-line terminal view;
-     keep `Fix` short, it is shown once per topic under "How to fix". For a network port that
+     keep `Fix` short, it is shown once per topic under "How to fix". Notifications use
+     `Name`, `Key` and `Source` for their short form (`[HIGH] Redis 6379/tcp · container cache`). For a network port that
      can be tested from outside, set `Verify` (`report.Probe{Host, Port, Proto}`; `Host` must
      be an IP address, never a name from untrusted data, or empty for `<server-ip>`) and the
      renderer adds the `nc`/`nmap` hints. Never ask an external service for the public IP:
@@ -82,7 +91,9 @@ notifier only has to describe its settings and send a message.
    - a `Notifier` whose `Send(ctx, report)` renders `notify.Report` (hostname, new and resolved
      findings, or `Test: true`). Sanitize every external string with `report.Sanitize`, escape
      the target's markup so findings cannot mention users or inject links, and cap list lengths
-     ("+N more").
+     ("+N more"). Never mention a zero count ("0 new findings"); end with how to see details.
+     Errors start with "<name>: " and never contain secrets: `scan --notify` logs them as
+     `<name>: failed (<error>)`.
 2. Register it with one line in `internal/notify/providers/providers.go`.
 3. Tests: table-driven validation tests, a formatting/escaping test and a send test against
    `httptest` (never the real service). Assert that the secret never appears in errors.

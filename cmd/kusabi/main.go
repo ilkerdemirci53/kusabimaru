@@ -16,6 +16,7 @@ import (
 	"github.com/ilkerdemirci53/kusabimaru/internal/motd"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify/providers"
+	"github.com/ilkerdemirci53/kusabimaru/internal/timer"
 	"github.com/ilkerdemirci53/kusabimaru/internal/update"
 )
 
@@ -60,6 +61,7 @@ func run() int {
 		NotifyStore: notify.DefaultStore(),
 		Accepts:     accept.DefaultStore(),
 		MOTD:        motd.DefaultStore(),
+		Timer:       timer.Default(),
 		HTTPClient:  notify.NewHTTPClient(),
 		Updates:     updateChecker(),
 	})

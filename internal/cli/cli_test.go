@@ -18,6 +18,7 @@ import (
 	"github.com/ilkerdemirci53/kusabimaru/internal/motd"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify"
 	"github.com/ilkerdemirci53/kusabimaru/internal/report"
+	"github.com/ilkerdemirci53/kusabimaru/internal/timer"
 )
 
 type fakeModule struct {
@@ -87,8 +88,27 @@ func testConfig(t *testing.T, reg *module.Registry, stdout, stderr *bytes.Buffer
 			StateDir:  filepath.Join(base, "state"),
 			OwnerUID:  int64(os.Getuid()),
 		},
-		Now: func() time.Time { return testNow },
+		Timer: &timer.Installer{UnitDir: filepath.Join(base, "systemd"), OwnerUID: int64(os.Getuid()), Run: &fakeSystemctl{}},
+		Now:   func() time.Time { return testNow },
 	}
+}
+
+// fakeSystemctl records systemctl calls instead of running them.
+type fakeSystemctl struct {
+	calls []string
+	fail  string
+}
+
+func (f *fakeSystemctl) Systemctl(_ context.Context, args ...string) (string, error) {
+	call := strings.Join(args, " ")
+	f.calls = append(f.calls, call)
+	if f.fail != "" && strings.HasPrefix(call, f.fail) {
+		return "", errors.New("systemctl " + call + ": exit status 1")
+	}
+	if strings.HasPrefix(call, "show ") {
+		return "Fri 2026-12-04 00:31:07 UTC", nil
+	}
+	return "", nil
 }
 
 func execute(t *testing.T, cfg Config, args ...string) int {
@@ -178,8 +198,8 @@ func TestVersion(t *testing.T) {
 	}
 }
 
-func TestInstallTimerIsDryRun(t *testing.T) {
-	code, stdout, _ := run(t, fakeModule{}, nil, "install-timer")
+func TestInstallTimerDryRun(t *testing.T) {
+	code, stdout, _ := run(t, fakeModule{}, nil, "install-timer", "--dry-run")
 	if code != ExitOK {
 		t.Fatalf("code = %d", code)
 	}
@@ -193,6 +213,50 @@ func TestInstallTimerIsDryRun(t *testing.T) {
 	}
 	if n := strings.Count(stdout, "ExecStart="); n != 1 || strings.Contains(stdout, "ExecStart=-") {
 		t.Errorf("want exactly one ExecStart without '-' prefix:\n%s", stdout)
+	}
+}
+
+func TestVerifyHintsOnlyOnATerminal(t *testing.T) {
+	findings := []report.Finding{{Module: "fake", Rule: "fake/x", Severity: report.SeverityHigh, Title: "Redis exposed", Resource: "r",
+		Summary: report.Summary{Key: "6379/tcp", Name: "Redis"}, Verify: &report.Probe{Host: "198.51.100.7", Port: 6379, Proto: "tcp"}}}
+	tests := []struct {
+		name string
+		tty  bool
+		args []string
+		want bool
+	}{
+		{name: "terminal", tty: true, args: []string{"fake"}, want: true},
+		{name: "terminal --details", tty: true, args: []string{"fake", "--details"}, want: true},
+		{name: "pipe", args: []string{"fake"}},
+		{name: "pipe --details", args: []string{"fake", "--details"}},
+		{name: "scan --notify on a terminal", tty: true, args: []string{"scan", "--notify"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg, err := module.NewRegistry(fakeModule{findings: findings})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			cfg := testConfig(t, reg, &stdout, &stderr)
+			cfg.IsTerminal = func(w io.Writer) bool { return tt.tty && w == &stdout }
+			cfg.Getenv = func(k string) string { return map[string]string{"NO_COLOR": "1"}[k] }
+			if code := execute(t, cfg, tt.args...); code != ExitOK {
+				t.Fatalf("exit %d: %s", code, stderr.String())
+			}
+			out := stdout.String()
+			if !strings.Contains(out, "Redis") {
+				t.Fatalf("finding missing:\n%s", out)
+			}
+			for _, hint := range []string{"Verify from outside", "nmap -Pn", "nc -zv"} {
+				if strings.Contains(out, hint) && !tt.want {
+					t.Errorf("%q in non-interactive output:\n%s", hint, out)
+				}
+			}
+			if tt.want && !strings.Contains(out, "nmap -Pn -p 6379 198.51.100.7") {
+				t.Errorf("terminal output lacks the hint:\n%s", out)
+			}
+		})
 	}
 }
 

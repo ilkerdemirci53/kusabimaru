@@ -118,6 +118,9 @@ func (d Dir) WriteAtomic(name string, data []byte, perm fs.FileMode) error {
 	return d.writeAtomic(name, data, perm)
 }
 
+// Owner returns the uid owning fi; ok is false where it cannot be known.
+func Owner(fi fs.FileInfo) (uid int64, ok bool) { return ownerUID(fi) }
+
 func (d Dir) ownedDir() (fs.FileInfo, error) {
 	fi, err := os.Lstat(d.Path)
 	if err != nil {

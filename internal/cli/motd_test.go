@@ -49,6 +49,70 @@ func TestMOTDInstallRemove(t *testing.T) {
 	}
 }
 
+func TestMOTDMinSeverity(t *testing.T) {
+	cfg, stdout, stderr := motdConfig(t, finding("a", report.SeverityMedium))
+	summary := func() string {
+		t.Helper()
+		if code := execute(t, cfg, "scan", "--notify"); code != ExitOK {
+			t.Fatalf("scan: %d %s", code, stderr)
+		}
+		data, err := os.ReadFile(cfg.MOTD.SummaryPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	// Default: MEDIUM and above.
+	if code := execute(t, cfg, "motd", "install"); code != ExitOK || !strings.Contains(stdout.String(), "at or above MEDIUM") {
+		t.Fatalf("install: %d %s %s", code, stdout, stderr)
+	}
+	if got := summary(); got != "⚔ kusabi: 1 medium\n  Run: sudo kusabi scan\n" {
+		t.Fatalf("default threshold: %q", got)
+	}
+
+	// Raised to HIGH: saved in the config, the medium finding is no longer
+	// counted and nothing is shown.
+	stdout.Reset()
+	stderr.Reset()
+	if code := execute(t, cfg, "motd", "install", "--min-severity", "high"); code != ExitOK {
+		t.Fatalf("install --min-severity: %d %s", code, stderr)
+	}
+	if !strings.Contains(stderr.String(), "Saving the threshold HIGH to "+cfg.NotifyStore.ConfigPath()) || !strings.Contains(stdout.String(), "at or above HIGH") {
+		t.Fatalf("install must say what it does:\n%s%s", stderr, stdout)
+	}
+	c, err := cfg.NotifyStore.LoadConfig()
+	if err != nil || c.MOTD == nil || c.MOTD.MinSeverity != report.SeverityHigh {
+		t.Fatalf("config: %+v %v", c, err)
+	}
+	if got := summary(); got != "" {
+		t.Fatalf("below the threshold must print nothing: %q", got)
+	}
+
+	// Installing again without the flag keeps the saved threshold.
+	if code := execute(t, cfg, "motd", "install"); code != ExitOK {
+		t.Fatal(stderr)
+	}
+	if got := summary(); got != "" {
+		t.Fatalf("threshold lost: %q", got)
+	}
+
+	for _, bad := range []string{"urgent", "info"} {
+		stderr.Reset()
+		if code := execute(t, cfg, "motd", "install", "--min-severity", bad); code != ExitFailure || !strings.Contains(stderr.String(), "--min-severity") {
+			t.Errorf("%s accepted: %d %s", bad, code, stderr)
+		}
+	}
+
+	// remove also forgets the threshold.
+	if code := execute(t, cfg, "motd", "remove"); code != ExitOK {
+		t.Fatal(stderr)
+	}
+	if c, err := cfg.NotifyStore.LoadConfig(); err != nil || c.MOTD != nil {
+		t.Fatalf("threshold kept after remove: %+v %v", c, err)
+	}
+}
+
 func TestMOTDRequiresRoot(t *testing.T) {
 	cfg, _, stderr := motdConfig(t)
 	cfg.Geteuid = func() int { return 1000 }

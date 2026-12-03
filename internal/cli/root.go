@@ -20,6 +20,7 @@ import (
 	"github.com/ilkerdemirci53/kusabimaru/internal/motd"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify"
 	"github.com/ilkerdemirci53/kusabimaru/internal/report"
+	"github.com/ilkerdemirci53/kusabimaru/internal/timer"
 	"github.com/ilkerdemirci53/kusabimaru/internal/update"
 )
 
@@ -60,6 +61,8 @@ type Config struct {
 	Accepts *accept.Store
 	// MOTD is the optional login summary; nil disables it.
 	MOTD *motd.Store
+	// Timer installs the systemd units; nil disables install-timer.
+	Timer *timer.Installer
 	// Now is the clock (tests); nil means time.Now.
 	Now func() time.Time
 
@@ -68,6 +71,8 @@ type Config struct {
 	// IsTerminal and TerminalWidth override terminal detection in tests.
 	IsTerminal    func(io.Writer) bool
 	TerminalWidth func(io.Writer) int
+	// StdinIsTerminal overrides the check whether prompts can be answered.
+	StdinIsTerminal func() bool
 }
 
 // ExitError makes a command exit with Code. Err, if set, is printed.
@@ -129,6 +134,7 @@ func NewRootCommand(cfg Config) *cobra.Command {
 		newMOTDCommand(cfg),
 		newVersionCommand(cfg, flags),
 		newInstallTimerCommand(cfg),
+		newSetupCommand(cfg),
 	)
 	return root
 }

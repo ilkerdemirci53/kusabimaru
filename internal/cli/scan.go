@@ -50,8 +50,9 @@ func newScanCommand(cfg Config, flags *globalFlags) *cobra.Command {
 	return cmd
 }
 
-// sendNotifications only ever prints warnings: a notification failure must
-// not change the scan result.
+// sendNotifications logs one line per configured notifier to stderr (the
+// journal, under the timer) and otherwise only prints warnings: a
+// notification failure must not change the scan result.
 func sendNotifications(ctx context.Context, cfg Config, findings []report.Finding, threshold report.Severity, complete bool) {
 	host := "unknown-host"
 	if cfg.Hostname != nil {
@@ -59,12 +60,15 @@ func sendNotifications(ctx context.Context, cfg Config, findings []report.Findin
 			host = h
 		}
 	}
-	warnings := notify.Dispatch(ctx, cfg.NotifyStore, cfg.Providers, cfg.HTTPClient, notify.DispatchOptions{
+	outcomes, warnings := notify.Dispatch(ctx, cfg.NotifyStore, cfg.Providers, cfg.HTTPClient, notify.DispatchOptions{
 		Findings:  findings,
 		Threshold: threshold,
 		Complete:  complete,
 		Hostname:  host,
 	})
+	for _, o := range outcomes {
+		_, _ = fmt.Fprintln(cfg.Stderr, report.Sanitize(o.String()))
+	}
 	for _, w := range warnings {
 		cfg.warn("notify: " + w.Error())
 	}

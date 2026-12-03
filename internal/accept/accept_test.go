@@ -223,6 +223,12 @@ func TestStoreAddRemove(t *testing.T) {
 		t.Fatalf("round trip: %+v", entries[0])
 	}
 
+	if has, err := s.Has("ports/docker-ufw-bypass", e.Resource); err != nil || !has {
+		t.Fatalf("has: %v %v", has, err)
+	}
+	if has, err := s.Has("ports/docker-ufw-bypass", "other"); err != nil || has {
+		t.Fatalf("has other: %v %v", has, err)
+	}
 	removed, err := s.Remove("ports/docker-ufw-bypass", e.Resource)
 	if err != nil || !removed {
 		t.Fatalf("remove: %v %v", removed, err)
@@ -234,6 +240,26 @@ func TestStoreAddRemove(t *testing.T) {
 	entries, _, _ = s.Load(now)
 	if len(entries) != 1 || entries[0].Rule != "ports/host-listener" {
 		t.Fatalf("after remove: %+v", entries)
+	}
+}
+
+func TestParseID(t *testing.T) {
+	tests := []struct {
+		id, rule, resource string
+		ok                 bool
+	}{
+		{"ports/host-listener · host 0.0.0.0:22 (sshd)", "ports/host-listener", "host 0.0.0.0:22 (sshd)", true},
+		{"  ID     ports/x · a · b  ", "ports/x", "a · b", true},
+		{"ports/x·a", "", "", false},
+		{"ports/x · ", "", "", false},
+		{" · resource", "", "", false},
+		{"", "", "", false},
+	}
+	for _, tt := range tests {
+		rule, resource, err := ParseID(tt.id)
+		if (err == nil) != tt.ok || rule != tt.rule || resource != tt.resource {
+			t.Errorf("ParseID(%q) = %q, %q, %v", tt.id, rule, resource, err)
+		}
 	}
 }
 

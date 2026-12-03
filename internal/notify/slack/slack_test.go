@@ -93,13 +93,62 @@ func TestFormatEscapesAndSanitizes(t *testing.T) {
 	}
 }
 
+func TestFormat(t *testing.T) {
+	redis := report.Finding{Severity: report.SeverityHigh, Title: "Docker publishes Redis 6379/tcp on all interfaces",
+		Summary: report.Summary{Key: "6379/tcp", Name: "Redis", Source: "container kusabi-fake", Location: "all interfaces"}}
+	ssh := report.Finding{Severity: report.SeverityMedium, Title: "SSH reachable",
+		Summary: report.Summary{Key: "22/tcp", Name: "SSH", Source: "sshd"}}
+	reboot := report.Finding{Severity: report.SeverityHigh, Title: "Reboot required",
+		Summary: report.Summary{Key: "reboot", Name: "Reboot required", Source: "kernel 6.8.0-31 → 6.8.0-45"}}
+	plain := report.Finding{Severity: report.SeverityLow, Title: "Something without a summary"}
+	footer := "\nRun `sudo kusabi scan` on vps1 for details"
+	tests := []struct {
+		name string
+		r    notify.Report
+		want string
+	}{
+		{name: "only new", r: notify.Report{Hostname: "vps1", New: []report.Finding{redis}},
+			want: ":red_circle: 1 new finding on *vps1*\n• [HIGH] Redis 6379/tcp · container kusabi-fake\n" + footer},
+		{name: "only resolved", r: notify.Report{Hostname: "vps1", Resolved: []report.Finding{ssh, plain}},
+			want: ":white_check_mark: 2 findings resolved on *vps1*\n• [MEDIUM] SSH 22/tcp · sshd\n• [LOW] Something without a summary\n" + footer},
+		{name: "both", r: notify.Report{Hostname: "vps1", New: []report.Finding{redis, reboot}, Resolved: []report.Finding{ssh}},
+			want: ":red_circle: 2 new findings on *vps1*\n" +
+				"• [HIGH] Redis 6379/tcp · container kusabi-fake\n" +
+				"• [HIGH] Reboot required · kernel 6.8.0-31 → 6.8.0-45\n" +
+				"\n:white_check_mark: 1 finding resolved on *vps1*\n" +
+				"• [MEDIUM] SSH 22/tcp · sshd\n" + footer},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Format(tt.r)
+			if got != tt.want {
+				t.Fatalf("got:\n%s\nwant:\n%s", got, tt.want)
+			}
+			if strings.Contains(got, " 0 ") {
+				t.Fatalf("message mentions a zero count:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestFormatEscapesSummaries(t *testing.T) {
+	f := report.Finding{Severity: report.SeverityHigh, Title: "t",
+		Summary: report.Summary{Key: "<!here>", Name: "<@U1>", Source: "container <https://evil.example|x>\x1b[2J"}}
+	out := Format(notify.Report{Hostname: "vps1", New: []report.Finding{f}, Resolved: []report.Finding{f}})
+	for _, s := range []string{"<!here>", "<@U1>", "<https://", "\x1b"} {
+		if strings.Contains(out, s) {
+			t.Errorf("output contains %q:\n%s", s, out)
+		}
+	}
+}
+
 func TestFormatTruncatesLongLists(t *testing.T) {
 	var findings []report.Finding
 	for range 25 {
 		findings = append(findings, report.Finding{Severity: report.SeverityHigh, Title: strings.Repeat("x", 1000)})
 	}
 	out := Format(notify.Report{Hostname: "vps1", Threshold: report.SeverityHigh, New: findings, Resolved: findings[:3]})
-	for _, want := range []string{"vps1", "25 new findings", "3 resolved", "+15 more", "*Resolved*"} {
+	for _, want := range []string{"vps1", "25 new findings", "3 findings resolved", "+15 more"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
 		}

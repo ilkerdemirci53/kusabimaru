@@ -33,8 +33,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   required reason and an expiry date at most one year ahead; accepted findings are listed
   separately, never fail `--fail-on` and are not notified.
 - Optional login summary: `kusabi motd install|remove` adds `/etc/update-motd.d/60-kusabi`,
-  which prints the summary written by `kusabi scan --notify` (never scans at login).
-- `kusabi install-timer`: prints a hardened systemd service and daily timer (dry run).
+  which prints the summary written by `kusabi scan --notify` (never scans at login);
+  `--min-severity` (default `medium`, stored in `/etc/kusabi/config.json`) sets what is counted.
+- `kusabi setup`: asks for the daily timer (default yes), Slack notifications (default no) and
+  the login summary (default yes), skips what is already enabled (`--reconfigure` asks again)
+  and ends with a summary and the next timer run. Non-interactive with `--timer`/`--no-timer`,
+  `--motd`/`--no-motd`, `--yes` and `--slack-stdin` (the webhook is never a flag);
+  `--remove` undoes it and keeps accepted risks.
+- `kusabi install-timer`: installs a hardened systemd service and daily timer after showing the
+  plan and asking (`--yes`), writes the units atomically (0644), runs `systemctl daemon-reload`
+  and `enable --now kusabi.timer` and shows the next run. Differing units are shown as a diff
+  first; `--dry-run` only prints them, `--remove` disables and deletes them.
+- `kusabi accept add` without flags on a terminal: pick an open finding by number, enter reason
+  and expiry (default 90 days), confirm. `--id "<rule> · <resource>"` takes the ID line of
+  `--details`. An ID that matches no current finding is refused with the closest IDs of the
+  same rule; `--force` adds it anyway. `accept remove` takes `--id` too.
+- `scan --notify` logs one line per notifier to stderr (the journal):
+  `slack: sent (1 new, 0 resolved)`, `slack: nothing new` or `slack: failed (<reason>)`.
+- `make test-race`; CI runs `go test -race ./...` through it.
+- `install.sh` and the `.deb` package end with "Run 'sudo kusabi setup' to enable daily checks
+  and notifications."; they enable nothing themselves.
 - Release notice on stderr when a newer version exists (cached for 24 hours, opt-out with
   `KUSABI_NO_UPDATE_CHECK=1`; never updates itself) and an up-to-date check in `kusabi version`.
 - Terminal report grouped by severity, one row per finding, "How to fix" section, `--all`
@@ -50,8 +68,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - JSON output: the `detail` field of a finding is split into `risk` (why this kind of issue
   is dangerous) and `why` (what makes it apply on this host).
+- `kusabi install-timer` now installs the units (after confirmation); the old behavior is
+  `--dry-run`.
+- Accepted findings are listed with their normal row (port, service, source) and a dim
+  `accepted until <date> · <reason>` line; only the reason is shortened, `--details` adds the ID.
+- Slack messages: "🔴 N new findings on <host>" and/or "✅ N findings resolved on <host>"
+  (no zero counts), one short line per finding (`[HIGH] Redis 6379/tcp · container cache`) and
+  "Run `sudo kusabi scan` on <host> for details" at the end.
+- The login summary counts MEDIUM and above by default (LOW was counted before).
+- Reachability hints (`Verify` lines and the `nmap` summary) are only printed when stdout is a
+  terminal and never with `scan --notify`, so logs stay free of them.
+- The note about a stale acceptance suggests `kusabi accept remove --id "..."`.
 
 ### Fixed
 
+- `kusabi accept remove` printed "Removing ..." before finding out that nothing matched. It
+  now checks first and prints only "No accepted risk matches ..." (exit code 2), or "Removed ...".
 - A test could fail while removing its temporary directory because the background update
   check wrote its cache after the test ended; tests now wait for it (`update.Checker.Wait`).

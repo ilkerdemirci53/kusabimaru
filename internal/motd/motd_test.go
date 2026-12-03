@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,7 +99,7 @@ func TestSummary(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.file, func(t *testing.T) {
-			got := Summary(tt.findings)
+			got := Summary(tt.findings, report.SeverityLow)
 			if bytes.Count([]byte(got), []byte("\n")) > 2 {
 				t.Fatalf("more than two lines: %q", got)
 			}
@@ -111,9 +112,34 @@ func TestSummaryIsEmptyWithoutOpenFindings(t *testing.T) {
 	accepted := reboot(report.SeverityHigh, "kernel 1 → 2", "waiting 9 days")
 	accepted.Accepted = &report.Acceptance{Reason: "ok", Expires: "2027-01-01"}
 	for _, fs := range [][]report.Finding{nil, {f(report.SeverityInfo)}, {accepted}} {
-		if got := Summary(fs); got != "" {
+		if got := Summary(fs, report.SeverityLow); got != "" {
 			t.Errorf("Summary(%v) = %q, want empty", fs, got)
 		}
+	}
+}
+
+func TestSummaryThreshold(t *testing.T) {
+	findings := []report.Finding{f(report.SeverityLow), f(report.SeverityMedium), f(report.SeverityHigh),
+		reboot(report.SeverityLow, "kernel 1 → 2", "waiting 1 day")}
+	tests := []struct {
+		min  report.Severity
+		want string
+	}{
+		{DefaultMinSeverity, "⚔ kusabi: 1 high, 1 medium\n"},
+		{report.SeverityLow, "⚔ kusabi: 1 high, 1 medium, 2 low · reboot required (kernel 2, waiting 1 day)\n"},
+		{report.SeverityHigh, "⚔ kusabi: 1 high\n"},
+		{report.SeverityCritical, ""},
+	}
+	for _, tt := range tests {
+		got := Summary(findings, tt.min)
+		first, _, _ := strings.Cut(got, "\n")
+		if tt.want == "" && got != "" || tt.want != "" && first+"\n" != tt.want {
+			t.Errorf("min %s: got %q, want first line %q", tt.min, got, tt.want)
+		}
+	}
+	// Only findings below the threshold: nothing is printed at all.
+	if got := Summary([]report.Finding{f(report.SeverityLow)}, DefaultMinSeverity); got != "" {
+		t.Errorf("below the threshold: %q", got)
 	}
 }
 
@@ -123,7 +149,7 @@ func TestStale(t *testing.T) {
 
 func TestWrite(t *testing.T) {
 	s := testStore(t)
-	if err := s.Write([]report.Finding{f(report.SeverityHigh)}, now); err != nil {
+	if err := s.Write([]report.Finding{f(report.SeverityHigh)}, DefaultMinSeverity, now); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{
@@ -144,7 +170,7 @@ func TestWrite(t *testing.T) {
 		t.Errorf("state dir mode %04o, want 0700", fi.Mode().Perm())
 	}
 	// No findings: the file is emptied so nothing is shown at login.
-	if err := s.Write(nil, now); err != nil {
+	if err := s.Write(nil, DefaultMinSeverity, now); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(s.SummaryPath()); len(data) != 0 {
@@ -167,7 +193,7 @@ func TestInstallAndRemove(t *testing.T) {
 	if fi, _ := os.Stat(s.ScriptDir); fi.Mode().Perm() != 0o755 {
 		t.Errorf("script directory mode changed to %04o", fi.Mode().Perm())
 	}
-	if err := s.Write([]report.Finding{f(report.SeverityHigh)}, now); err != nil {
+	if err := s.Write([]report.Finding{f(report.SeverityHigh)}, DefaultMinSeverity, now); err != nil {
 		t.Fatal(err)
 	}
 

@@ -238,7 +238,7 @@ const verifyHelp = "Run from a network that is NOT on your firewall allowlist (e
 
 // verify prints how to test reachability from outside.
 func (t *terminal) verify(p *Probe) {
-	if p == nil {
+	if p == nil || t.opts.HideVerify {
 		return
 	}
 	host := probeHost(*p)
@@ -285,6 +285,9 @@ func nmapCommand(host string, ipv6, udp bool, ports []uint16) string {
 // verifySummary prints one nmap command per address for the open TCP
 // findings, so the whole report can be checked at once.
 func (t *terminal) verifySummary(sections []Section) {
+	if t.opts.HideVerify {
+		return
+	}
 	type target struct {
 		host  string
 		ipv6  bool
@@ -390,20 +393,42 @@ func (t *terminal) labelled(label, text string, style func(string) string) {
 	}
 }
 
-// accepted lists accepted findings, one dim line each, so an accepted risk
-// is never hidden.
+// accepted lists accepted findings so an accepted risk is never hidden: the
+// same row as an open finding, then a dim line with expiry and reason, and
+// with --details the full ID.
+//
+//	5432/tcp  PostgreSQL  container db  all interfaces
+//	  accepted until 2027-06-01 · Only reachable via VPN
 func (t *terminal) accepted(findings []Finding) {
 	if len(findings) == 0 {
 		return
 	}
 	Sort(findings)
 	t.line(t.st.Dim(fmt.Sprintf("Accepted (%d)", len(findings))))
+	var rows [][]string
 	for _, f := range findings {
-		// Shorten the text, never the expiry date.
-		until := " (until " + f.Accepted.Expires + ")"
-		room := t.width - len(indent) - utf8.RuneCountInString(until)
-		text := truncate(findingID(f)+" — "+f.Accepted.Reason, room) + until
-		t.line(t.st.Dim(indent + text))
+		if hasColumns(f) {
+			rows = append(rows, rowCells(f))
+		}
+	}
+	widths := fitColumns(rows, t.width-len(indent))
+	for _, f := range findings {
+		if hasColumns(f) {
+			t.row(rowCells(f), widths)
+		} else {
+			t.line(indent + t.st.Bold(truncate(f.Title, t.width-len(indent))))
+		}
+		// Only the reason is shortened, never the date.
+		until := "accepted until " + f.Accepted.Expires
+		room := t.width - len(labelIndent) - utf8.RuneCountInString(until) - 3
+		line := until
+		if f.Accepted.Reason != "" && room > 0 {
+			line += " · " + truncate(f.Accepted.Reason, room)
+		}
+		t.line(t.st.Dim(labelIndent + line))
+		if t.opts.Details {
+			t.labelled("ID", findingID(f), t.st.Dim)
+		}
 	}
 	t.line("")
 }

@@ -145,32 +145,52 @@ func Format(r notify.Report) string {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "*kusabi* on *%s*: %s at or above %s", host,
-		plural(len(r.New), "new finding"), strings.ToUpper(r.Threshold.String()))
-	if len(r.Resolved) > 0 {
-		fmt.Fprintf(&b, ", %d resolved", len(r.Resolved))
+	if n := len(r.New); n > 0 {
+		fmt.Fprintf(&b, ":red_circle: %s on *%s*\n", plural(n, "new finding", "new findings"), host)
+		writeItems(&b, r.New)
 	}
-	writeSection(&b, "New", r.New)
-	writeSection(&b, "Resolved", r.Resolved)
+	if n := len(r.Resolved); n > 0 {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, ":white_check_mark: %s resolved on *%s*\n", plural(n, "finding", "findings"), host)
+		writeItems(&b, r.Resolved)
+	}
+	fmt.Fprintf(&b, "\nRun `sudo kusabi scan` on %s for details", host)
 	return b.String()
 }
 
-func writeSection(b *strings.Builder, title string, findings []report.Finding) {
-	if len(findings) == 0 {
-		return
-	}
-	fmt.Fprintf(b, "\n\n*%s*", title)
+func writeItems(b *strings.Builder, findings []report.Finding) {
 	for i, f := range findings {
 		if i == maxItems {
-			fmt.Fprintf(b, "\n• +%d more", len(findings)-maxItems)
+			fmt.Fprintf(b, "• +%d more\n", len(findings)-maxItems)
 			break
 		}
-		line := fmt.Sprintf("[%s] %s", strings.ToUpper(f.Severity.String()), f.Title)
-		if f.Resource != "" {
-			line += " (" + f.Resource + ")"
-		}
-		fmt.Fprintf(b, "\n• %s", escape(line, maxLineRunes))
+		fmt.Fprintf(b, "• %s\n", escape(Item(f), maxLineRunes))
 	}
+}
+
+// Item is the short form of a finding, e.g.
+// "[HIGH] Redis 6379/tcp · container kusabi-fake". Findings without a
+// summary are shown by their title.
+func Item(f report.Finding) string {
+	s := f.Summary
+	var subject []string
+	if s.Name != "" {
+		subject = append(subject, s.Name)
+	}
+	// A key that only repeats the name ("reboot" in "Reboot required") is left out.
+	if s.Key != "" && !strings.Contains(strings.ToLower(s.Name), strings.ToLower(s.Key)) {
+		subject = append(subject, s.Key)
+	}
+	text := strings.Join(subject, " ")
+	if text == "" {
+		text = f.Title
+	}
+	if s.Source != "" {
+		text += " · " + s.Source
+	}
+	return "[" + strings.ToUpper(f.Severity.String()) + "] " + text
 }
 
 var mrkdwnEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
@@ -184,9 +204,9 @@ func escape(s string, limit int) string {
 	return mrkdwnEscaper.Replace(s)
 }
 
-func plural(n int, noun string) string {
+func plural(n int, one, many string) string {
 	if n == 1 {
-		return "1 " + noun
+		return "1 " + one
 	}
-	return fmt.Sprintf("%d %ss", n, noun)
+	return fmt.Sprintf("%d %s", n, many)
 }

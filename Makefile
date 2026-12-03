@@ -8,17 +8,21 @@ LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.dat
 # Install location: `sudo make install` or `make install PREFIX=~/.local`.
 PREFIX  ?= /usr/local
 BINDIR  := $(DESTDIR)$(PREFIX)/bin
-# Extra flags for go test, e.g. `make test TESTFLAGS=-race` (needs cgo).
+# Extra flags for go test, e.g. `make test TESTFLAGS=-count=1`.
 TESTFLAGS ?=
 ARGS ?= ports
 
-.PHONY: build test lint vuln run clean install uninstall
+.PHONY: build test test-race lint vuln run clean install uninstall
 
 build:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) $(MAIN)
 
 test:
 	go test $(TESTFLAGS) ./...
+
+# The race detector needs cgo and a C compiler (sudo apt install gcc).
+test-race:
+	CGO_ENABLED=1 go test -race $(TESTFLAGS) ./...
 
 lint:
 	golangci-lint run ./...

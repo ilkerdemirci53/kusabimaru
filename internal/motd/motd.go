@@ -107,25 +107,30 @@ func (s *Store) Remove() (bool, error) {
 	return existed, errors.Join(errs...)
 }
 
-// Write stores the summary of findings and the stale notice shown once the
-// summary is older than StaleAfter. Both are 0644 and replaced atomically.
-func (s *Store) Write(findings []report.Finding, now time.Time) error {
+// Write stores the summary of findings at or above minSeverity and the stale
+// notice shown once the summary is older than StaleAfter. Both are 0644 and
+// replaced atomically.
+func (s *Store) Write(findings []report.Finding, minSeverity report.Severity, now time.Time) error {
 	dir := securefile.Dir{Path: s.StateDir, OwnerUID: s.OwnerUID}
 	if err := dir.WriteFileMode(StaleName, []byte(Stale(now)), 0o644); err != nil {
 		return err
 	}
-	return dir.WriteFileMode(SummaryName, []byte(Summary(findings)), 0o644)
+	return dir.WriteFileMode(SummaryName, []byte(Summary(findings, minSeverity)), 0o644)
 }
+
+// DefaultMinSeverity is the lowest severity the summary counts unless
+// "kusabi motd install --min-severity" chose another.
+const DefaultMinSeverity = report.SeverityMedium
 
 const runHint = "  Run: sudo kusabi scan\n"
 
-// Summary is at most two lines, or empty when nothing needs attention.
-// Accepted and info findings are not counted.
-func Summary(findings []report.Finding) string {
+// Summary is at most two lines, or empty when no open finding reaches
+// minSeverity. Accepted and info findings are never counted.
+func Summary(findings []report.Finding, minSeverity report.Severity) string {
 	counts := map[report.Severity]int{}
 	reboot := ""
 	for _, f := range findings {
-		if f.Accepted != nil || f.Severity == report.SeverityInfo {
+		if f.Accepted != nil || f.Severity == report.SeverityInfo || f.Severity < minSeverity {
 			continue
 		}
 		counts[f.Severity]++
