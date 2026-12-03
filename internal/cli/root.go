@@ -16,6 +16,7 @@ import (
 	"github.com/ilkerdemirci53/kusabimaru/internal/module"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify"
 	"github.com/ilkerdemirci53/kusabimaru/internal/report"
+	"github.com/ilkerdemirci53/kusabimaru/internal/update"
 )
 
 // Process exit codes.
@@ -50,6 +51,11 @@ type Config struct {
 	Providers   []notify.Provider
 	NotifyStore *notify.Store
 	HTTPClient  *http.Client
+
+	// Updates is nil when update checks are impossible (no cache directory).
+	Updates *update.Checker
+	// IsTerminal overrides terminal detection in tests.
+	IsTerminal func(io.Writer) bool
 }
 
 // ExitError makes a command exit with Code. Err, if set, is printed.
@@ -83,6 +89,9 @@ func NewRootCommand(cfg Config) *cobra.Command {
 			"It is read-only: it never changes the system.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
+			startUpdateCheck(cmd, cfg, flags)
+		},
 	}
 	root.SetOut(cfg.Stdout)
 	root.SetErr(cfg.Stderr)
@@ -100,27 +109,30 @@ func NewRootCommand(cfg Config) *cobra.Command {
 	root.AddCommand(
 		newScanCommand(cfg, flags),
 		newNotifyCommand(cfg),
-		newVersionCommand(cfg),
+		newVersionCommand(cfg, flags),
 		newInstallTimerCommand(cfg),
 	)
 	return root
 }
 
-// Execute runs the command tree and maps the result to an exit code.
+// Execute runs the command tree and maps the result to an exit code. A
+// finished update check is reported afterwards; it never affects the code.
 func Execute(ctx context.Context, root *cobra.Command, stderr io.Writer) int {
+	ctx, updates := withUpdateState(ctx)
 	err := root.ExecuteContext(ctx)
-	if err == nil {
-		return ExitOK
-	}
-	code := ExitFailure
-	var exitErr *ExitError
-	if errors.As(err, &exitErr) {
-		code = exitErr.Code
-		err = exitErr.Err
-	}
+	code := ExitOK
 	if err != nil {
-		printError(stderr, err)
+		code = ExitFailure
+		var exitErr *ExitError
+		if errors.As(err, &exitErr) {
+			code = exitErr.Code
+			err = exitErr.Err
+		}
+		if err != nil {
+			printError(stderr, err)
+		}
 	}
+	updates.flush()
 	return code
 }
 

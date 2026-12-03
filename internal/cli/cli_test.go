@@ -165,7 +165,9 @@ func TestInstallTimerIsDryRun(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("code = %d", code)
 	}
-	for _, want := range []string{"Dry run", "\nExecStart=/usr/bin/kusabi scan --notify --fail-on high\n",
+	for _, want := range []string{"Dry run", "\nExecStart=/usr/bin/kusabi scan --notify\n",
+		"Environment=HOME=/root", "ProtectHome=read-only", "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+		"CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE",
 		"StateDirectory=kusabi", "OnCalendar=daily", "NoNewPrivileges=yes"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output missing %q:\n%s", want, stdout)
@@ -201,7 +203,7 @@ func TestBinaryPath(t *testing.T) {
 
 func TestColorEnabled(t *testing.T) {
 	var buf bytes.Buffer
-	if colorEnabled(&buf, func(string) string { return "" }) {
+	if colorEnabled(&buf, func(string) string { return "" }, isTerminalWriter) {
 		t.Error("buffers are not terminals")
 	}
 }

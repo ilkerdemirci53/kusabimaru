@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/ilkerdemirci53/kusabimaru/internal/cli"
@@ -13,6 +14,7 @@ import (
 	"github.com/ilkerdemirci53/kusabimaru/internal/modules"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify/providers"
+	"github.com/ilkerdemirci53/kusabimaru/internal/update"
 )
 
 // Set through -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
@@ -55,6 +57,17 @@ func run() int {
 		Providers:   notifiers,
 		NotifyStore: notify.DefaultStore(),
 		HTTPClient:  notify.NewHTTPClient(),
+		Updates:     updateChecker(),
 	})
 	return cli.Execute(ctx, root, os.Stderr)
+}
+
+// updateChecker returns nil when there is no user cache directory: without a
+// cache the once-a-day limit cannot be honoured, so no check is made.
+func updateChecker() *update.Checker {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return nil
+	}
+	return update.NewChecker(version, filepath.Join(dir, "kusabi", "update.json"))
 }

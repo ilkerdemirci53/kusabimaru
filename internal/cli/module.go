@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -66,7 +65,7 @@ func runModules(ctx context.Context, mods []module.Module, cfg Config, flags *gl
 	report.Sort(findings)
 
 	opts := report.Options{
-		Color:       format == report.FormatTable && colorEnabled(cfg.Stdout, cfg.Getenv),
+		Color:       format == report.FormatTable && colorEnabled(cfg.Stdout, cfg.Getenv, cfg.isTerminal),
 		ToolVersion: cfg.Build.Version,
 	}
 	if err := report.Render(cfg.Stdout, format, findings, opts); err != nil {
@@ -109,14 +108,9 @@ func parseFailOn(value string) (report.Severity, bool, error) {
 }
 
 // colorEnabled follows https://no-color.org and only colors terminals.
-func colorEnabled(w io.Writer, getenv func(string) string) bool {
+func colorEnabled(w io.Writer, getenv func(string) string, isTerminal func(io.Writer) bool) bool {
 	if getenv("NO_COLOR") != "" || getenv("TERM") == "dumb" {
 		return false
 	}
-	f, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+	return isTerminal(w)
 }

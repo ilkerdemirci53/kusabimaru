@@ -32,6 +32,7 @@ internal/discovery/      Env: Docker and Kubernetes client detection, privilege 
 internal/modules/<name>/ one package per module (ports, eol, cron, ...)
 internal/notify/         Notifier/Provider interfaces, secure config + state store, dedup
 internal/notify/<name>/  one package per notifier (slack, ...), registered in notify/providers
+internal/update/         release check (GitHub releases/latest, 24h cache, notice only, never self-updates)
 ```
 
 `kusabi scan` runs every module in one report (exit 2 on any module error, else 1 on `--fail-on`, else 0); `--notify` sends new/resolved findings at or above `--notify-on`.
@@ -60,6 +61,7 @@ type Module interface {
 - Validate any file path built from user input against path traversal.
 - Treat data from `/proc`, Docker and Kubernetes as untrusted: return errors instead of panicking, enforce size limits.
 - Never print secrets (env vars, tokens, kubeconfig contents).
+- Update check: GET only, no auth, 2s timeout, size-limited, only `tag_name` (validated `^vd+.d+.d+$`) is used; links come from fixed templates; skipped for dev builds, json/sarif, `scan --notify`, `CI`, `KUSABI_NO_UPDATE_CHECK`, non-TTY stderr; output to stderr only; never changes the exit code.
 - Sanitize control characters in terminal output (prevent terminal injection via container names, etc.).
 - Kubernetes access is read-only (get/list).
 - `install.sh`: `set -euo pipefail`, HTTPS only, detect arch, download latest release, verify sha256, abort without installing on failure, install to `/usr/local/bin`, temp files via `mktemp` + `trap` cleanup.

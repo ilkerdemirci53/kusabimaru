@@ -49,9 +49,20 @@ func binaryPath(executable func() (string, error)) string {
 	return p
 }
 
-// writeTimerPlan prints the units. A single ExecStart lets the unit enter the
-// failed state when the scan finds high findings or a module fails, which is
-// what systemd alerting (OnFailure=, monitoring) keys on.
+// writeTimerPlan prints the units. Findings reach the user through
+// deduplicated notifications, so the unit only fails (exit 2) when the scan
+// itself breaks; that is what OnFailure= and monitoring should alert on.
+//
+// Hardening notes, each needed by a check:
+//   - HOME=/root: system services get no $HOME, without it ~/.kube/config is
+//     never considered.
+//   - ProtectHome=read-only, not "yes": /root/.kube/config must stay readable.
+//   - CAP_DAC_READ_SEARCH + CAP_SYS_PTRACE: reading /proc/<pid>/fd of other
+//     users' processes (ptrace read access) to name listening processes.
+//   - AF_UNIX (Docker socket), AF_INET/AF_INET6 (Kubernetes API, Slack, DNS).
+//   - ProtectSystem=strict still allows connecting to the Docker socket and
+//     reading /etc (k3s.yaml, UFW rules); StateDirectory= makes
+//     /var/lib/kusabi writable for notification state.
 func writeTimerPlan(w io.Writer, bin string) error {
 	service := fmt.Sprintf(`[Unit]
 Description=kusabimaru periodic server checks
@@ -61,7 +72,8 @@ After=network-online.target docker.service
 
 [Service]
 Type=oneshot
-ExecStart=%s scan --notify --fail-on high
+ExecStart=%s scan --notify
+Environment=HOME=/root
 StateDirectory=kusabi
 StateDirectoryMode=0700
 NoNewPrivileges=yes
@@ -81,6 +93,7 @@ RestrictNamespaces=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
 `, bin)
 

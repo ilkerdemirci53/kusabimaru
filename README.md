@@ -34,9 +34,13 @@ kusabi ports -o sarif     # SARIF for code scanning tools
 kusabi install-timer      # preview the systemd timer that runs `kusabi scan` daily (dry run for now)
 ```
 
-The checks are read-only: they never change your system. Only `kusabi notify` writes files, and only after saying what it will do. Run it with `sudo` for a complete report; without root it warns and skips what it cannot read (process names, UFW rules, the Docker socket, k3s/microk8s kubeconfigs).
+The checks are read-only: they never change your system. Only `kusabi notify` writes configuration, and only after saying what it will do (plus a small update-check cache, see below). Run it with `sudo` for a complete report; without root it warns and skips what it cannot read (process names, UFW rules, the Docker socket, k3s/microk8s kubeconfigs).
 
 By default kusabi exits `0` whenever it runs successfully. In CI or scripts add `--fail-on <severity>` (e.g. `--fail-on high`) to exit `1` when a finding is at or above that level; `2` always means a runtime error. Colors follow [`NO_COLOR`](https://no-color.org). For rootless Docker pass `--docker-socket /run/user/<uid>/docker.sock`.
+
+The timer runs `kusabi scan --notify` once a day. Findings are delivered as deduplicated notifications (see below), so the unit only enters the `failed` state when the scan itself breaks (exit `2`), which is what `OnFailure=` or your monitoring should alert on. The unit keeps systemd hardening on but leaves exactly what the checks need: the Docker socket (`AF_UNIX`), the Kubernetes API and Slack (`AF_INET`/`AF_INET6`), read access to `/root/.kube/config` and `/etc/rancher/k3s/k3s.yaml`, and the capabilities to read other processes' `/proc/<pid>/fd`.
+
+When a new kusabi release is published, interactive runs print a short notice on stderr (checked at most once a day, cached in `~/.cache/kusabi/update.json`; kusabi never updates itself). It is skipped for JSON/SARIF output, `scan --notify`, in CI (`CI` set) and when stderr is not a terminal; `kusabi version` also reports whether you are up to date. Set `KUSABI_NO_UPDATE_CHECK=1` to disable it entirely.
 
 ## Notifications (optional)
 
