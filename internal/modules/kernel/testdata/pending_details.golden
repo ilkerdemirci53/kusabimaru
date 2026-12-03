@@ -1,0 +1,18 @@
+kusabi kernel · vps1
+
+HIGH (1)
+  reboot  Reboot required · kernel 6.8.0-31 → 6.8.0-45 · waiting 19 days
+    Risk   Kernel and core library updates, security fixes included, only take effect after a
+           reboot; until then the host keeps running the old, possibly vulnerable code.
+    Why    This host runs kernel 6.8.0-31-generic, but 6.8.0-45-generic is installed and will only
+           be used after a reboot. The reboot has been pending for 19 days. Packages waiting for the
+           reboot: linux-image-6.8.0-45-generic, linux-base, libc6, dbus, systemd, openssl,
+           libssl3t64, udev, linux-firmware, containerd (+2 more).
+    Fix    Reboot during a maintenance window: sudo reboot. Check that your containers have a
+           restart policy (restart: unless-stopped or always) so they come back after the reboot.
+    ID     kernel/reboot-required · host
+
+How to fix
+  Reboot  Reboot during a maintenance window
+
+1 finding

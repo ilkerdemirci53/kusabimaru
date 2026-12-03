@@ -82,28 +82,65 @@ func (d Dir) checkSecure(path string, fi fs.FileInfo, want fs.FileMode) error {
 	return nil
 }
 
-// WriteFile replaces name atomically: a 0600 temp file in the same directory
-// is synced and renamed over the target, so readers never see a partial
-// file. The directory is created 0700 if missing.
-func (d Dir) WriteFile(name string, data []byte) (err error) {
+// WriteFile replaces name atomically with a 0600 file. The directory is
+// created 0700 if missing.
+func (d Dir) WriteFile(name string, data []byte) error {
+	return d.WriteFileMode(name, data, 0o600)
+}
+
+// WriteFileMode is WriteFile for files others may read, such as the login
+// summary (0644). Group and other write bits are refused.
+func (d Dir) WriteFileMode(name string, data []byte, perm fs.FileMode) error {
 	if err := os.MkdirAll(d.Path, 0o700); err != nil {
 		return err
 	}
-	fi, err := os.Lstat(d.Path)
-	if err != nil {
+	if _, err := d.ownedDir(); err != nil {
 		return err
-	}
-	if !fi.IsDir() {
-		return fmt.Errorf("%s is not a directory", d.Path)
-	}
-	if uid, ok := ownerUID(fi); !ok || uid != d.OwnerUID {
-		return fmt.Errorf("%w: %s is not owned by uid %d", ErrInsecure, d.Path, d.OwnerUID)
 	}
 	// #nosec G302 -- a directory needs the execute bit; 0700 is owner-only.
 	if err := os.Chmod(d.Path, 0o700); err != nil {
 		return err
 	}
+	return d.writeAtomic(name, data, perm)
+}
 
+// WriteAtomic writes name into an existing directory without changing the
+// directory's mode, e.g. a script in /etc/update-motd.d (0755). The
+// directory must be owned by OwnerUID and not writable by anyone else.
+func (d Dir) WriteAtomic(name string, data []byte, perm fs.FileMode) error {
+	fi, err := d.ownedDir()
+	if err != nil {
+		return err
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%w: %s is writable by group or others", ErrInsecure, d.Path)
+	}
+	return d.writeAtomic(name, data, perm)
+}
+
+func (d Dir) ownedDir() (fs.FileInfo, error) {
+	fi, err := os.Lstat(d.Path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory", d.Path)
+	}
+	if uid, ok := ownerUID(fi); !ok || uid != d.OwnerUID {
+		return nil, fmt.Errorf("%w: %s is not owned by uid %d", ErrInsecure, d.Path, d.OwnerUID)
+	}
+	return fi, nil
+}
+
+// writeAtomic syncs a temp file in the same directory and renames it over
+// the target, so readers never see a partial file.
+func (d Dir) writeAtomic(name string, data []byte, perm fs.FileMode) (err error) {
+	if name != filepath.Base(name) || name == "." || name == ".." {
+		return fmt.Errorf("invalid file name %q", name)
+	}
+	if perm&^0o755 != 0 {
+		return fmt.Errorf("refusing file mode %04o", perm)
+	}
 	tmp, err := os.CreateTemp(d.Path, "."+name+".*.tmp")
 	if err != nil {
 		return err
@@ -114,7 +151,7 @@ func (d Dir) WriteFile(name string, data []byte) (err error) {
 			_ = os.Remove(tmp.Name())
 		}
 	}()
-	if err = tmp.Chmod(0o600); err != nil {
+	if err = tmp.Chmod(perm); err != nil {
 		return err
 	}
 	if _, err = tmp.Write(data); err != nil {

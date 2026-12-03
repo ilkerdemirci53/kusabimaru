@@ -5,6 +5,7 @@ import (
 	"github.com/ilkerdemirci53/kusabimaru/internal/module"
 	"github.com/ilkerdemirci53/kusabimaru/internal/modules/cron"
 	"github.com/ilkerdemirci53/kusabimaru/internal/modules/eol"
+	"github.com/ilkerdemirci53/kusabimaru/internal/modules/kernel"
 	"github.com/ilkerdemirci53/kusabimaru/internal/modules/ports"
 )
 
@@ -13,6 +14,7 @@ import (
 func Registry() (*module.Registry, error) {
 	return module.NewRegistry(
 		ports.New(),
+		kernel.New(),
 		eol.New(),
 		cron.New(),
 	)

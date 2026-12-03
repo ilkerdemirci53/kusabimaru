@@ -1,0 +1,6 @@
+#!/bin/sh
+# Installed by "kusabi motd install"; remove with "sudo kusabi motd remove".
+# Prints the summary written by "kusabi scan --notify". It never scans.
+/usr/bin/find /var/lib/kusabi/motd -maxdepth 0 -type f -mmin -2880 -exec /bin/cat /var/lib/kusabi/motd ';' 2>/dev/null
+/usr/bin/find /var/lib/kusabi/motd -maxdepth 0 -type f ! -mmin -2880 -exec /bin/cat /var/lib/kusabi/motd.stale ';' 2>/dev/null
+exit 0

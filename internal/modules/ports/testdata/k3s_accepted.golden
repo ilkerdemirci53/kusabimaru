@@ -37,4 +37,8 @@ Accepted (2)
   ports/k8s-nodeport · k8s service perapole-dev/redis-nodeport 30379/tcp->6379 —… (until 2027-06-01)
   ports/host-listener · host 0.0.0.0:22,[::]:22 (sshd) — Key-only auth, fail2ban (until 2026-12-20)
 
+Verify from outside (a network not on your allowlist):
+  nmap -Pn -p 6443,9100,10250,30432 198.51.100.7
+  nmap -Pn -p 9200 203.0.113.10
+
 10 findings · 2 accepted · run with --details for full explanations

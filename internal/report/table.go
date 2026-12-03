@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -72,6 +74,7 @@ func renderTerminal(w io.Writer, r Report, opts Options) error {
 		total += len(open)
 	}
 	t.accepted(accepted)
+	t.verifySummary(r.Sections)
 
 	if total > 0 || len(accepted) > 0 {
 		summary := plural(total, "finding", "findings")
@@ -216,6 +219,7 @@ func (t *terminal) row(cells []string, widths []int) {
 //	  Risk   ...
 //	  Why    ...
 //	  Fix    ...
+//	  Verify nc -zv -w 3 203.0.113.10 6443
 //	  ID     ports/host-listener · host [::]:6443
 func (t *terminal) details(f Finding) {
 	t.header(f)
@@ -224,7 +228,107 @@ func (t *terminal) details(f Finding) {
 		t.labelled("Why", f.Why, plain)
 	}
 	t.labelled("Fix", f.Remediation, plain)
+	t.verify(f.Verify)
 	t.labelled("ID", findingID(f), t.st.Dim)
+	t.line("")
+}
+
+const verifyHelp = "Run from a network that is NOT on your firewall allowlist (e.g. a phone hotspot), " +
+	"not from this server or your VPN. Connected = reachable, timeout = filtered, refused = reachable but closed."
+
+// verify prints how to test reachability from outside.
+func (t *terminal) verify(p *Probe) {
+	if p == nil {
+		return
+	}
+	host := probeHost(*p)
+	switch p.Proto {
+	case "tcp":
+		t.labelled("Verify", fmt.Sprintf("nc -zv -w 3 %s %d", host, p.Port), plain)
+		t.labelled("", verifyHelp, plain)
+	case "udp":
+		t.labelled("Verify", fmt.Sprintf("UDP reachability can't be reliably tested with nc; use %s from outside.",
+			nmapCommand(host, p.IPv6(), true, []uint16{p.Port})), plain)
+	}
+}
+
+// serverPlaceholder stands for the host's address when no public one is
+// known.
+const serverPlaceholder = "<server-ip>"
+
+// probeHost only lets an IP address or the fixed placeholder into a command
+// the user may paste into a shell: hosts can come from untrusted API data.
+func probeHost(p Probe) string {
+	if a, err := netip.ParseAddr(p.Host); err == nil && a.Zone() == "" {
+		return a.String()
+	}
+	return serverPlaceholder
+}
+
+func nmapCommand(host string, ipv6, udp bool, ports []uint16) string {
+	parts := []string{"nmap"}
+	if ipv6 {
+		parts = append(parts, "-6")
+	}
+	if udp {
+		parts = append(parts, "-sU")
+	} else {
+		parts = append(parts, "-Pn")
+	}
+	list := make([]string, len(ports))
+	for i, p := range ports {
+		list[i] = strconv.Itoa(int(p))
+	}
+	return strings.Join(append(parts, "-p", strings.Join(list, ","), host), " ")
+}
+
+// verifySummary prints one nmap command per address for the open TCP
+// findings, so the whole report can be checked at once.
+func (t *terminal) verifySummary(sections []Section) {
+	type target struct {
+		host  string
+		ipv6  bool
+		ports []uint16
+	}
+	var targets []*target
+	byHost := map[string]*target{}
+	for _, s := range sections {
+		for _, f := range s.Findings {
+			p := f.Verify
+			// Only what the report shows: accepted findings are left out,
+			// info findings unless --all.
+			if p == nil || p.Proto != "tcp" || f.Accepted != nil || (f.Severity == SeverityInfo && !t.opts.ShowAll) {
+				continue
+			}
+			host := probeHost(*p)
+			tg, ok := byHost[host]
+			if !ok {
+				tg = &target{host: host, ipv6: p.IPv6() && host != serverPlaceholder}
+				byHost[host] = tg
+				targets = append(targets, tg)
+			}
+			if !slices.Contains(tg.ports, p.Port) {
+				tg.ports = append(tg.ports, p.Port)
+			}
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	t.line(t.st.Bold("Verify from outside (a network not on your allowlist):"))
+	for _, tg := range targets {
+		slices.Sort(tg.ports)
+		// Long port lists are split so every command fits on one line and
+		// can be copied as is.
+		for rest := tg.ports; len(rest) > 0; {
+			n := len(rest)
+			for n > 1 && len(indent)+len(nmapCommand(tg.host, tg.ipv6, false, rest[:n])) > t.width {
+				n--
+			}
+			t.line(indent + nmapCommand(tg.host, tg.ipv6, false, rest[:n]))
+			rest = rest[n:]
+		}
+	}
 	t.line("")
 }
 

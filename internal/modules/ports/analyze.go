@@ -43,6 +43,9 @@ type input struct {
 	containers []discovery.Container
 	services   []discovery.Service
 	ingresses  []discovery.Ingress
+	// hostAddrs are the host's interface addresses, used to tell the user
+	// which address to test from outside.
+	hostAddrs []netip.Addr
 }
 
 // portKey identifies a host port independently of the address it is bound to.
@@ -58,11 +61,12 @@ func (k portKey) String() string { return fmt.Sprintf("%d/%s", k.port, k.proto) 
 // attributed to the owner.
 func analyze(in input) ([]report.Finding, []string) {
 	claimed := map[portKey]bool{}
+	public := publicIP(in.hostAddrs)
 	var out []report.Finding
-	out = append(out, containerFindings(in.containers, in.firewall, claimed)...)
-	out = append(out, serviceFindings(in.services, claimed)...)
+	out = append(out, containerFindings(in.containers, in.firewall, claimed, public)...)
+	out = append(out, serviceFindings(in.services, claimed, public)...)
 	out = append(out, ingressFindings(in.ingresses)...)
-	out = append(out, listenerFindings(in.listeners, in.firewall, in.isRoot, claimed)...)
+	out = append(out, listenerFindings(in.listeners, in.firewall, in.isRoot, claimed, public)...)
 	report.Sort(out)
 
 	var notes []string
@@ -110,6 +114,49 @@ func location(addrs []netip.Addr) string {
 	return strings.Join(parts, ", ")
 }
 
+// cgnat is the carrier-grade NAT range (also used by Tailscale): not
+// reachable from the internet.
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+func isPublic(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsGlobalUnicast() && !a.IsPrivate() && !cgnat.Contains(a)
+}
+
+// publicIP is the host's first public IPv4 address, else its first public
+// IPv6 address, else "" (the renderer then prints a placeholder). It only
+// looks at local interfaces; kusabi never asks an external service.
+func publicIP(addrs []netip.Addr) string {
+	for _, want4 := range []bool{true, false} {
+		for _, a := range addrs {
+			if a = a.Unmap(); a.Is4() == want4 && isPublic(a) {
+				return a.String()
+			}
+		}
+	}
+	return ""
+}
+
+// probe is the endpoint to test from outside for a port bound to addrs: a
+// specific bind address (public first), or the host's public address for
+// ports bound to all interfaces.
+func probe(addrs []netip.Addr, public string, key portKey) *report.Probe {
+	if key.proto != "tcp" && key.proto != "udp" {
+		return nil
+	}
+	host := public
+	if !allInterfaces(addrs) && len(addrs) > 0 {
+		host = addrs[0].Unmap().String()
+		for _, a := range addrs {
+			if isPublic(a) {
+				host = a.Unmap().String()
+				break
+			}
+		}
+	}
+	return &report.Probe{Host: host, Port: key.port, Proto: key.proto}
+}
+
 func summary(key portKey, svc knownService, source, loc string) report.Summary {
 	return report.Summary{Key: key.String(), Name: svc.name, Source: source, Location: loc, FixTopic: svc.cat.topic, Fix: svc.cat.fix}
 }
@@ -132,7 +179,7 @@ type containerPort struct {
 	addrs         []netip.Addr
 }
 
-func containerFindings(containers []discovery.Container, fw *firewall.UFW, claimed map[portKey]bool) []report.Finding {
+func containerFindings(containers []discovery.Container, fw *firewall.UFW, claimed map[portKey]bool, public string) []report.Finding {
 	var groups []*containerPort
 	index := map[string]*containerPort{}
 	for _, c := range containers {
@@ -155,7 +202,9 @@ func containerFindings(containers []discovery.Container, fw *firewall.UFW, claim
 	out := make([]report.Finding, 0, len(groups))
 	for _, g := range groups {
 		claimed[g.key] = true
-		out = append(out, containerFinding(g, fw))
+		f := containerFinding(g, fw)
+		f.Verify = probe(g.addrs, public, g.key)
+		out = append(out, f)
 	}
 	return out
 }
@@ -290,7 +339,19 @@ func isIngressController(s discovery.Service) (string, bool) {
 	return "", false
 }
 
-func serviceFindings(services []discovery.Service, claimed map[portKey]bool) []report.Finding {
+// externalIP is the first load balancer address that is an IP. Addresses
+// come from the Kubernetes API (untrusted) and end up in a suggested
+// command, so hostnames and anything else are ignored.
+func externalIP(ips []string) string {
+	for _, s := range ips {
+		if a, err := netip.ParseAddr(s); err == nil && a.Zone() == "" {
+			return a.Unmap().String()
+		}
+	}
+	return ""
+}
+
+func serviceFindings(services []discovery.Service, claimed map[portKey]bool, public string) []report.Finding {
 	var out []report.Finding
 	for _, s := range services {
 		if s.Type != "NodePort" && s.Type != "LoadBalancer" {
@@ -358,6 +419,7 @@ func serviceFindings(services []discovery.Service, claimed map[portKey]bool) []r
 					Why:         joinSentences("NodePort services accept traffic on this port on all node addresses, including public ones.", healthNote),
 					Remediation: "Use a ClusterIP service (reach it through an Ingress or kubectl port-forward), or allow only trusted sources to the NodePort range 30000-32767 in the node or provider firewall.",
 					Summary:     summary(key, svc, "NodePort", ref),
+					Verify:      probe(nil, public, key),
 				}
 			case validPort(p.Port):
 				key := portKey{proto: proto, port: port16(p.Port)}
@@ -375,6 +437,7 @@ func serviceFindings(services []discovery.Service, claimed map[portKey]bool) []r
 					Why:         joinSentences(where, lbNote, healthNote),
 					Remediation: "Restrict sources with spec.loadBalancerSourceRanges, serve HTTP through the ingress controller, or switch the service to ClusterIP if it does not need to be public.",
 					Summary:     summary(key, svc, "LoadBalancer", ref),
+					Verify:      probe(nil, cmp.Or(externalIP(s.ExternalIPs), public), key),
 				}
 				if isController && (key.port == 80 || key.port == 443) && proto == "tcp" {
 					f.Severity = report.SeverityInfo
@@ -428,7 +491,7 @@ type hostPort struct {
 	processes []string
 }
 
-func listenerFindings(listeners []listener, fw *firewall.UFW, isRoot bool, claimed map[portKey]bool) []report.Finding {
+func listenerFindings(listeners []listener, fw *firewall.UFW, isRoot bool, claimed map[portKey]bool, public string) []report.Finding {
 	var groups []*hostPort
 	index := map[portKey]*hostPort{}
 	for _, l := range listeners {
@@ -452,7 +515,9 @@ func listenerFindings(listeners []listener, fw *firewall.UFW, isRoot bool, claim
 
 	out := make([]report.Finding, 0, len(groups))
 	for _, g := range groups {
-		out = append(out, listenerFinding(g, fw.Check(g.key.proto, g.key.port), isRoot))
+		f := listenerFinding(g, fw.Check(g.key.proto, g.key.port), isRoot)
+		f.Verify = probe(g.addrs, public, g.key)
+		out = append(out, f)
 	}
 	return out
 }

@@ -62,7 +62,8 @@ func binaryPath(executable func() (string, error)) string {
 //   - AF_UNIX (Docker socket), AF_INET/AF_INET6 (Kubernetes API, Slack, DNS).
 //   - ProtectSystem=strict still allows connecting to the Docker socket and
 //     reading /etc (k3s.yaml, UFW rules); StateDirectory= makes
-//     /var/lib/kusabi writable for notification state.
+//     /var/lib/kusabi writable for notification state and the login
+//     summary (kusabi motd), the only paths the timer writes.
 func writeTimerPlan(w io.Writer, bin string) error {
 	service := fmt.Sprintf(`[Unit]
 Description=kusabimaru periodic server checks

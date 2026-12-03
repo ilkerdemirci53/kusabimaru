@@ -11,6 +11,7 @@
 | Command | What it does |
 |---|---|
 | `kusabi ports` | Finds publicly exposed ports on the host, containers and services, and catches Docker bypassing UFW |
+| `kusabi kernel` | Tells you when a reboot is pending: a newer kernel is installed than the one running, or updates asked for a restart |
 | `kusabi eol` | *(planned)* Detects end-of-life OS, base images and runtimes (Node, Python, PHP, Postgres...) |
 | `kusabi cron` | *(planned)* Watches host crontabs, systemd timers, container crons and CronJobs for missed or failed runs |
 
@@ -30,17 +31,22 @@ The script downloads the latest release for your architecture (amd64/arm64), ver
 kusabi scan               # run every module, one combined report
 kusabi ports              # exposed ports, grouped by severity
 kusabi ports --all        # also show info findings (ingresses, the ingress controller, ...)
-kusabi ports --details    # Risk, Why, Fix and ID of every finding (-v)
+kusabi ports --details    # Risk, Why, Fix, Verify and ID of every finding (-v)
+kusabi kernel             # is a reboot pending? (newer kernel installed, /var/run/reboot-required)
 kusabi eol --output json  # JSON output for pipelines
 kusabi ports -o sarif     # SARIF for code scanning tools
 kusabi install-timer      # preview the systemd timer that runs `kusabi scan` daily (dry run for now)
 ```
 
-The checks are read-only: they never change your system. Only `kusabi notify` and `kusabi accept` write configuration, and only after saying what it will do (plus a small update-check cache, see below). Run it with `sudo` for a complete report; without root it warns and skips what it cannot read (process names, UFW rules, the Docker socket, k3s/microk8s kubeconfigs).
+The checks are read-only: they never change your system. Only `kusabi notify`, `kusabi accept` and `kusabi motd` write configuration, and only after saying what it will do (plus a small update-check cache, see below). Run it with `sudo` for a complete report; without root it warns and skips what it cannot read (process names, UFW rules, the Docker socket, k3s/microk8s kubeconfigs).
 
 By default kusabi exits `0` whenever it runs successfully. In CI or scripts add `--fail-on <severity>` (e.g. `--fail-on high`) to exit `1` when a finding is at or above that level; `2` always means a runtime error. The terminal report fits your terminal width and is colored only on a terminal; colors follow [`NO_COLOR`](https://no-color.org) and `TERM=dumb`. JSON and SARIF contain the full findings. Lines are at most 100 characters, however wide the terminal. For rootless Docker pass `--docker-socket /run/user/<uid>/docker.sock`.
 
 **Docker and UFW.** Docker publishes ports with its own iptables rules, before UFW's, so `ufw deny` does not protect a published port; kusabi reports that as `ports/docker-ufw-bypass`. If you wired UFW into Docker's `DOCKER-USER` chain with [ufw-docker](https://github.com/chaifeng/ufw-docker), kusabi detects it in `/etc/ufw/after.rules` and evaluates your `ufw route` rules instead: they match the container port (after Docker's DNAT), so for `-p 8080:80` write `ufw route allow proto tcp from <ip> to any port 80`. Without ufw-docker, route rules have no effect on Docker traffic and kusabi says so. Web servers (nginx, apache2, httpd, caddy, haproxy, traefik, envoy) on 80/443 are reported as low, or info when UFW allows them; 8080/8443 stay medium because they usually serve admin panels or development servers.
+
+**Is it really reachable?** kusabi sees what listens and what the host firewall says, but not your provider's firewall. Every exposed TCP finding in `--details` has a `Verify` line (`nc -zv -w 3 <ip> <port>`), and the default report ends with one `nmap -Pn -p <ports> <ip>` command per address. Run them from a network that is *not* on your firewall allowlist, such as a phone hotspot; from the server itself or over your VPN everything looks open. `Connected`/`open` means reachable, a timeout (`filtered`) means a firewall drops it, `refused` (`closed`) means reachable but nothing answers. The address is the one the port is bound to, the host's first public IPv4 (else IPv6) address read from its network interfaces, or a LoadBalancer's external IP; kusabi never asks an external "what is my IP" service, so behind NAT you'll see `<server-ip>` and fill it in yourself. Without nmap, test ports one at a time: `for p in 22 6443; do nc -zv -w 3 <ip> $p; done`. UDP can't be tested reliably with nc; use `nmap -sU -p <port> <ip>`.
+
+**Pending reboots.** `kusabi kernel` compares the running kernel (`/proc/sys/kernel/osrelease`) with the newest `/boot/vmlinuz-*` of the same flavor, and reads `/var/run/reboot-required` and `reboot-required.pkgs`. A pending reboot is medium, and high once it has waited 7 days (counted from `reboot-required`, else from the new kernel's file). With Canonical Livepatch or kpatch active (`/sys/kernel/livepatch`) it is one level lower. If the versions can't be compared (e.g. an empty `/boot` in a container) kusabi says so instead of guessing.
 
 The timer runs `kusabi scan --notify` once a day. Findings are delivered as deduplicated notifications (see below), so the unit only enters the `failed` state when the scan itself breaks (exit `2`), which is what `OnFailure=` or your monitoring should alert on. The unit keeps systemd hardening on but leaves exactly what the checks need: the Docker socket (`AF_UNIX`), the Kubernetes API and Slack (`AF_INET`/`AF_INET6`), read access to `/root/.kube/config` and `/etc/rancher/k3s/k3s.yaml`, and the capabilities to read other processes' `/proc/<pid>/fd`.
 
@@ -108,6 +114,22 @@ Telegram, Discord and others plug in the same way as Slack:
 2. Add one line to `internal/notify/providers/providers.go`. `kusabi notify <name>`, `--remove` and `status` are generated from it.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-notifier) for the rules.
+
+## Login summary (optional)
+
+```bash
+sudo kusabi motd install   # writes /etc/update-motd.d/60-kusabi (Ubuntu, Debian)
+sudo kusabi motd remove    # removes it and the stored summary
+```
+
+At SSH login you then see at most two lines:
+
+```
+⚔ kusabi: 2 critical, 5 high · reboot required (kernel 6.8.0-45, waiting 19 days)
+  Run: sudo kusabi scan
+```
+
+Nothing is scanned at login. `kusabi scan --notify` (the daily timer) writes the summary to `/var/lib/kusabi/motd` (mode 0644, replaced atomically), and the login script only prints it with fixed `find`/`cat` commands: no variables, nothing else is run. Accepted and info findings are not counted, nothing is shown when there are no findings, and if the summary is older than 48 hours you see `kusabi summary is stale (last scan: <date>)` instead. It is off until you install it.
 
 ## Development
 

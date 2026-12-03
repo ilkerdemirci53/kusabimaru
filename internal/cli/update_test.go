@@ -50,6 +50,10 @@ func newUpdateHarness(t *testing.T, version string, handler http.HandlerFunc) *u
 	c.URL = srv.URL
 	c.Client.Transport = srv.Client().Transport
 	c.Timeout = 300 * time.Millisecond
+	// Cleanups run last-in first-out: this one runs after t.Context() is
+	// cancelled but before the TempDir holding the cache is removed, so a
+	// background check can never write into a directory being deleted.
+	t.Cleanup(c.Wait)
 	h.cfg.Updates = c
 	return h
 }

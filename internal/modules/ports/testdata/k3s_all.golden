@@ -33,4 +33,8 @@ How to fix
   Metrics exporters               Allow only your Prometheus server
   Ingress controller              Expected; serve HTTPS and keep it updated
 
+Verify from outside (a network not on your allowlist):
+  nmap -Pn -p 22,6443,9100,10250,30379,30432 198.51.100.7
+  nmap -Pn -p 80,443,9200 203.0.113.10
+
 12 findings · run with --details for full explanations

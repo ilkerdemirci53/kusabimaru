@@ -13,6 +13,7 @@ import (
 	"github.com/ilkerdemirci53/kusabimaru/internal/cli"
 	"github.com/ilkerdemirci53/kusabimaru/internal/discovery"
 	"github.com/ilkerdemirci53/kusabimaru/internal/modules"
+	"github.com/ilkerdemirci53/kusabimaru/internal/motd"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify/providers"
 	"github.com/ilkerdemirci53/kusabimaru/internal/update"
@@ -58,6 +59,7 @@ func run() int {
 		Providers:   notifiers,
 		NotifyStore: notify.DefaultStore(),
 		Accepts:     accept.DefaultStore(),
+		MOTD:        motd.DefaultStore(),
 		HTTPClient:  notify.NewHTTPClient(),
 		Updates:     updateChecker(),
 	})

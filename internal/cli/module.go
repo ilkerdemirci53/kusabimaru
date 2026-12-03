@@ -81,6 +81,7 @@ func runModules(ctx context.Context, command string, mods []module.Module, cfg C
 
 	if notifyOpts != nil {
 		sendNotifications(ctx, cfg, findings, notifyOpts.threshold, len(runErrs) == 0)
+		writeMOTD(cfg, findings)
 	}
 
 	if len(runErrs) > 0 {

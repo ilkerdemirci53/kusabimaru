@@ -1,0 +1,9 @@
+kusabi kernel · vps1
+
+HIGH (1)
+  reboot   Reboot required   kernel 6.8.0-31 → 6.8.0-45   waiting 19 days
+
+How to fix
+  Reboot  Reboot during a maintenance window
+
+1 finding · run with --details for full explanations

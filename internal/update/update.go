@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -55,6 +56,8 @@ type Checker struct {
 	Client    *http.Client
 	Timeout   time.Duration
 	Now       func() time.Time
+
+	background sync.WaitGroup
 }
 
 // NewChecker returns a checker for the real GitHub API caching in cachePath.
@@ -101,7 +104,9 @@ func (c *Checker) Start(ctx context.Context) <-chan Result {
 		close(ch)
 		return ch
 	}
+	c.background.Add(1)
 	go func() {
+		defer c.background.Done()
 		defer close(ch)
 		if r, err := c.Check(ctx); err == nil {
 			ch <- r
@@ -109,6 +114,11 @@ func (c *Checker) Start(ctx context.Context) <-chan Result {
 	}()
 	return ch
 }
+
+// Wait blocks until every background check started by Start has finished,
+// including its cache write. Commands never wait (a check must not delay
+// them); tests do, so nothing touches the cache after they end.
+func (c *Checker) Wait() { c.background.Wait() }
 
 // Check returns the cached result if it is younger than Interval, otherwise
 // asks GitHub. Every network attempt, failed or not, is recorded so GitHub is

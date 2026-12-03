@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net"
 	"net/netip"
 	"os"
 )
@@ -22,6 +23,9 @@ type Env struct {
 	Docker Docker
 	// Kubernetes is nil when no usable kubeconfig was found.
 	Kubernetes Kubernetes
+	// Addrs are the addresses of the host's network interfaces, read locally
+	// (never from an external "what is my IP" service).
+	Addrs []netip.Addr
 	// Warnings are non-fatal notes for the user, such as missing privileges.
 	Warnings []string
 
@@ -125,6 +129,7 @@ func Discover(ctx context.Context, opts Options) (*Env, error) {
 	env := &Env{
 		IsRoot: os.Geteuid() == 0,
 		FS:     os.DirFS("/"),
+		Addrs:  interfaceAddrs(),
 	}
 	if !env.IsRoot {
 		env.Warnings = append(env.Warnings, nonRootWarning)
@@ -150,6 +155,22 @@ func Discover(ctx context.Context, opts Options) (*Env, error) {
 		env.Warnings = append(env.Warnings, warn)
 	}
 	return env, nil
+}
+
+// interfaceAddrs lists interface addresses; failure just means none are
+// known, which only affects hints.
+func interfaceAddrs() []netip.Addr {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	var out []netip.Addr
+	for _, a := range addrs {
+		if p, err := netip.ParsePrefix(a.String()); err == nil {
+			out = append(out, p.Addr())
+		}
+	}
+	return out
 }
 
 const nonRootWarning = "Not running as root: process names and UFW rules may be missing. Use sudo for a full report."

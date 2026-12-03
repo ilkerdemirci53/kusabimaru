@@ -18,6 +18,8 @@ CRITICAL (2)
     Fix    Never make this port reachable from the internet. Allow it only from the cluster's
            private network, in the provider firewall or with UFW (e.g. `ufw allow from 10.0.0.0/8 to
            any port 8472 proto udp`).
+    Verify UDP reachability can't be reliably tested with nc; use nmap -sU -p 8472 198.51.100.7 from
+           outside.
     ID     ports/host-listener · host 0.0.0.0:8472
 
   10250/tcp  kubelet · k3s-server · all interfaces
@@ -26,6 +28,10 @@ CRITICAL (2)
     Fix    Never make this port reachable from the internet. Allow it only from the cluster's
            private network, in the provider firewall or with UFW (e.g. `ufw allow from 10.0.0.0/8 to
            any port 10250 proto tcp`).
+    Verify nc -zv -w 3 198.51.100.7 10250
+           Run from a network that is NOT on your firewall allowlist (e.g. a phone hotspot), not
+           from this server or your VPN. Connected = reachable, timeout = filtered, refused =
+           reachable but closed.
     ID     ports/host-listener · host [::]:10250 (k3s-server)
 
 HIGH (2)
@@ -38,6 +44,10 @@ HIGH (2)
            every node too; it only reports whether the service has local endpoints.
     Fix    Restrict sources with spec.loadBalancerSourceRanges, serve HTTP through the ingress
            controller, or switch the service to ClusterIP if it does not need to be public.
+    Verify nc -zv -w 3 203.0.113.10 9200
+           Run from a network that is NOT on your firewall allowlist (e.g. a phone hotspot), not
+           from this server or your VPN. Connected = reachable, timeout = filtered, refused =
+           reachable but closed.
     ID     ports/k8s-loadbalancer · k8s service elastic/elasticsearch 9200/tcp->9200
 
   30432/tcp  PostgreSQL · NodePort · perapole-dev/postgres-nodeport
@@ -47,6 +57,10 @@ HIGH (2)
            ones. The acceptance of this finding (Migration window) expired on 2026-11-30.
     Fix    Use a ClusterIP service (reach it through an Ingress or kubectl port-forward), or allow
            only trusted sources to the NodePort range 30000-32767 in the node or provider firewall.
+    Verify nc -zv -w 3 198.51.100.7 30432
+           Run from a network that is NOT on your firewall allowlist (e.g. a phone hotspot), not
+           from this server or your VPN. Connected = reachable, timeout = filtered, refused =
+           reachable but closed.
     ID     ports/k8s-nodeport · k8s service perapole-dev/postgres-nodeport 30432/tcp->5432
 
 MEDIUM (1)
@@ -56,6 +70,10 @@ MEDIUM (1)
     Why    It listens on [::]:6443, i.e. on every address of this host, public ones included.
     Fix    Allow only the IPs of admins and CI, e.g. `ufw allow from <admin-ip> to any port 6443
            proto tcp`, or reach the API through a VPN or an SSH tunnel.
+    Verify nc -zv -w 3 198.51.100.7 6443
+           Run from a network that is NOT on your firewall allowlist (e.g. a phone hotspot), not
+           from this server or your VPN. Connected = reachable, timeout = filtered, refused =
+           reachable but closed.
     ID     ports/host-listener · host [::]:6443 (k3s-server)
 
 LOW (1)
@@ -64,6 +82,10 @@ LOW (1)
     Why    It listens on [::]:9100, i.e. on every address of this host, public ones included.
     Fix    Allow only your Prometheus server, e.g. `ufw allow from <prometheus-ip> to any port 9100
            proto tcp`, or bind the exporter to a private address.
+    Verify nc -zv -w 3 198.51.100.7 9100
+           Run from a network that is NOT on your firewall allowlist (e.g. a phone hotspot), not
+           from this server or your VPN. Connected = reachable, timeout = filtered, refused =
+           reachable but closed.
     ID     ports/host-listener · host [::]:9100 (node_exporter)
 
 + 4 info (ingress, traefik) · use --all to show
@@ -80,5 +102,9 @@ How to fix
 Accepted (2)
   ports/k8s-nodeport · k8s service perapole-dev/redis-nodeport 30379/tcp->6379 —… (until 2027-06-01)
   ports/host-listener · host 0.0.0.0:22,[::]:22 (sshd) — Key-only auth, fail2ban (until 2026-12-20)
+
+Verify from outside (a network not on your allowlist):
+  nmap -Pn -p 6443,9100,10250,30432 198.51.100.7
+  nmap -Pn -p 9200 203.0.113.10
 
 10 findings · 2 accepted

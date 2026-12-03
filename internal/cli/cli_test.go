@@ -15,6 +15,7 @@ import (
 	"github.com/ilkerdemirci53/kusabimaru/internal/accept"
 	"github.com/ilkerdemirci53/kusabimaru/internal/discovery"
 	"github.com/ilkerdemirci53/kusabimaru/internal/module"
+	"github.com/ilkerdemirci53/kusabimaru/internal/motd"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify"
 	"github.com/ilkerdemirci53/kusabimaru/internal/report"
 )
@@ -81,7 +82,12 @@ func testConfig(t *testing.T, reg *module.Registry, stdout, stderr *bytes.Buffer
 			OwnerUID:  int64(os.Getuid()),
 		},
 		Accepts: &accept.Store{Dir: filepath.Join(base, "etc"), OwnerUID: int64(os.Getuid())},
-		Now:     func() time.Time { return testNow },
+		MOTD: &motd.Store{
+			ScriptDir: filepath.Join(base, "update-motd.d"),
+			StateDir:  filepath.Join(base, "state"),
+			OwnerUID:  int64(os.Getuid()),
+		},
+		Now: func() time.Time { return testNow },
 	}
 }
 

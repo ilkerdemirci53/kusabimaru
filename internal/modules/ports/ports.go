@@ -84,6 +84,7 @@ func (*Module) Run(ctx context.Context, env *discovery.Env) (module.Result, erro
 		containers: containers,
 		services:   services,
 		ingresses:  ingresses,
+		hostAddrs:  env.Addrs,
 	})
 	return module.Result{Findings: findings, Notes: notes, OK: okMessage}, errors.Join(errs...)
 }

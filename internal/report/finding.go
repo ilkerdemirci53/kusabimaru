@@ -80,7 +80,23 @@ type Finding struct {
 	// Summary is the one-line view used by the terminal renderer. It is not
 	// part of the JSON or SARIF output.
 	Summary Summary `json:"-"`
+	// Verify, if set, tells the terminal renderer how the user can check
+	// from outside that the port is reachable. Not part of JSON or SARIF.
+	Verify *Probe `json:"-"`
 }
+
+// Probe is a network endpoint to test from another network.
+type Probe struct {
+	// Host is an IP address, or a placeholder such as "<server-ip>" when no
+	// public address is known.
+	Host string
+	Port uint16
+	// Proto is "tcp" or "udp".
+	Proto string
+}
+
+// IPv6 reports whether Host is an IPv6 address.
+func (p Probe) IPv6() bool { return strings.Contains(p.Host, ":") }
 
 // Acceptance records why and until when a finding is accepted.
 type Acceptance struct {

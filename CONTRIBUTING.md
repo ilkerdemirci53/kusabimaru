@@ -14,12 +14,20 @@ sudo make install    # copy ./kusabi to /usr/local/bin/kusabi (mode 0755); PREFI
 sudo make uninstall  # remove it again
 ```
 
-With `--details` every finding is printed as a block of `Risk`, `Why`, `Fix` and `ID` lines,
-wrapped to at most 100 columns. Accepted findings (`internal/accept`) are applied after the
-modules ran and listed in their own section; modules never need to know about them.
+With `--details` every finding is printed as a block of `Risk`, `Why`, `Fix`, `Verify` (only
+findings with a `Verify` probe) and `ID` lines, wrapped to at most 100 columns. Accepted
+findings (`internal/accept`) are applied after the modules ran and listed in their own section;
+modules never need to know about them.
 
 Terminal output is checked with golden files. After an intended change to the layout, run
-`go test ./internal/modules/ports -run TestGolden -update` and review the diff in `testdata/`.
+`go test ./internal/modules/ports ./internal/modules/kernel ./internal/motd -run 'TestGolden|TestScript|TestSummary|TestStale' -update`
+and review the diff in `testdata/`.
+
+Run the race detector with `make test TESTFLAGS=-race`; it needs a C compiler
+(`sudo apt install gcc`). Without one, use the Go image:
+`docker run --rm -v "$PWD:/src:ro" -w /src golang:1.27 go test -race ./...`.
+
+Every change goes into [CHANGELOG.md](CHANGELOG.md) under "Unreleased".
 
 ## Adding a module
 
@@ -41,7 +49,11 @@ Terminal output is checked with golden files. After an intended change to the la
      finding with them (`kusabi accept add`), so do not put changing data (counters, times)
      in the resource. Do not repeat a sentence across `Risk` and `Why`. Fill `Summary`
      (`Key`, `Name`, `Source`, `Location`, `FixTopic`, `Fix`) for the one-line terminal view;
-     keep `Fix` short, it is shown once per topic under "How to fix".
+     keep `Fix` short, it is shown once per topic under "How to fix". For a network port that
+     can be tested from outside, set `Verify` (`report.Probe{Host, Port, Proto}`; `Host` must
+     be an IP address, never a name from untrusted data, or empty for `<server-ip>`) and the
+     renderer adds the `nc`/`nmap` hints. Never ask an external service for the public IP:
+     use `env.Addrs`.
    - `Notes`: context that applies to many findings (for example "no host firewall"), printed
      once instead of repeated in every `Why`.
    - `OK`: the line shown when there is nothing to report, e.g. "No exposed ports found".

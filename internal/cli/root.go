@@ -17,6 +17,7 @@ import (
 	"github.com/ilkerdemirci53/kusabimaru/internal/accept"
 	"github.com/ilkerdemirci53/kusabimaru/internal/discovery"
 	"github.com/ilkerdemirci53/kusabimaru/internal/module"
+	"github.com/ilkerdemirci53/kusabimaru/internal/motd"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify"
 	"github.com/ilkerdemirci53/kusabimaru/internal/report"
 	"github.com/ilkerdemirci53/kusabimaru/internal/update"
@@ -57,6 +58,8 @@ type Config struct {
 
 	// Accepts holds accepted risks; nil disables them.
 	Accepts *accept.Store
+	// MOTD is the optional login summary; nil disables it.
+	MOTD *motd.Store
 	// Now is the clock (tests); nil means time.Now.
 	Now func() time.Time
 
@@ -123,6 +126,7 @@ func NewRootCommand(cfg Config) *cobra.Command {
 		newScanCommand(cfg, flags),
 		newNotifyCommand(cfg),
 		newAcceptCommand(cfg, flags),
+		newMOTDCommand(cfg),
 		newVersionCommand(cfg, flags),
 		newInstallTimerCommand(cfg),
 	)

@@ -46,6 +46,12 @@ func sanitizeFinding(f Finding) Finding {
 		a.Reason, a.Expires = Sanitize(a.Reason), Sanitize(a.Expires)
 		f.Accepted = &a
 	}
+	if f.Verify != nil {
+		// The host may come from Kubernetes (load balancer IPs): untrusted.
+		v := *f.Verify
+		v.Host, v.Proto = Sanitize(v.Host), Sanitize(v.Proto)
+		f.Verify = &v
+	}
 	s := &f.Summary
 	for _, p := range []*string{&s.Key, &s.Name, &s.Source, &s.Location, &s.FixTopic, &s.Fix} {
 		*p = Sanitize(*p)

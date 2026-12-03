@@ -1,6 +1,7 @@
 package update
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -236,6 +237,25 @@ func TestStart(t *testing.T) {
 	}
 	if gh.hits.Load() != 1 {
 		t.Fatal("cache not used")
+	}
+}
+
+// Wait returns only after an interrupted background check has recorded its
+// attempt, so callers can safely remove the cache directory afterwards.
+func TestWaitCoversTheCacheWrite(t *testing.T) {
+	gh := newFakeGitHub(t, func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	})
+	c, _ := newTestChecker(t, gh, "0.1.0")
+	ctx, cancel := context.WithCancel(t.Context())
+	ch := c.Start(ctx)
+	cancel()
+	c.Wait()
+	if _, err := os.Stat(c.CachePath); err != nil {
+		t.Fatalf("cache not written before Wait returned: %v", err)
+	}
+	if _, ok := <-ch; ok {
+		t.Fatal("a cancelled check must not produce a result")
 	}
 }
 
