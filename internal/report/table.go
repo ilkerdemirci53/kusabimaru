@@ -184,26 +184,23 @@ func (t *terminal) row(cells []string, widths []int) {
 // details prints the full explanation under a row. Text already shown in
 // this section (shared explanations) is not repeated.
 func (t *terminal) details(f Finding, seen map[string]bool) {
-	width := t.width - len(detailIndent)
+	plain := func(s string) string { return s }
 	if hasColumns(f) && f.Title != "" {
-		t.wrapped(f.Title, width, detailIndent, detailIndent, t.st.Bold)
+		t.wrapped(detailIndent, "", f.Title, t.st.Bold)
 	}
-	for _, text := range []string{f.Detail, f.Remediation} {
-		if text == "" || seen[text] {
-			continue
-		}
-		seen[text] = true
-		prefix := ""
-		if text == f.Remediation {
-			prefix = "Fix: "
-		}
-		t.wrapped(prefix+text, width, detailIndent, detailIndent, func(s string) string { return s })
+	if f.Detail != "" && !seen[f.Detail] {
+		seen[f.Detail] = true
+		t.wrapped(detailIndent, "", f.Detail, plain)
+	}
+	if f.Remediation != "" && !seen[f.Remediation] {
+		seen[f.Remediation] = true
+		t.wrapped(detailIndent, "Fix: ", f.Remediation, plain)
 	}
 	ref := f.Rule
 	if f.Resource != "" {
 		ref += " · " + f.Resource
 	}
-	t.line(detailIndent + t.st.Dim(truncate(ref, width)))
+	t.wrapped(detailIndent, "", ref, t.st.Dim)
 }
 
 // fixes prints the distinct one-line remediations of the visible findings.
@@ -231,38 +228,47 @@ func (t *terminal) fixes(findings []Finding) bool {
 
 	t.line(t.st.Bold("How to fix"))
 	prev := ""
+	textIndent := strings.Repeat(" ", len(indent)+topicWidth+2)
 	for _, x := range list {
 		topic := ""
 		if x.topic != prev {
 			topic = truncate(x.topic, topicWidth)
 		}
 		prev = x.topic
-		pad := strings.Repeat(" ", topicWidth-utf8.RuneCountInString(topic)+2)
-		rest := t.width - len(indent) - topicWidth - 2
-		t.line(strings.TrimRight(indent+topic+pad+truncate(x.text, rest), " "))
+		for i, l := range wrap(x.text, t.width-len(textIndent)) {
+			if i == 0 {
+				pad := strings.Repeat(" ", topicWidth-utf8.RuneCountInString(topic)+2)
+				t.line(indent + topic + pad + l)
+			} else {
+				t.line(textIndent + l)
+			}
+		}
 	}
 	return true
 }
 
 func (t *terminal) notes(notes []string) {
 	for _, n := range notes {
-		for i, l := range wrap(n, t.width-2) {
+		for i, l := range wrap(n, t.width-len(warnPrefix)) {
 			if i == 0 {
 				t.line(t.st.Warning(l))
 			} else {
-				t.line(t.st.paint(ansiYellow, "  "+l))
+				t.line(t.st.paint(ansiYellow, strings.Repeat(" ", len(warnPrefix))+l))
 			}
 		}
 	}
 }
 
-func (t *terminal) wrapped(text string, width int, first, rest string, style func(string) string) {
-	for i, l := range wrap(text, width) {
-		prefix := rest
+// wrapped prints "<lead><label><text>" word-wrapped to the terminal width;
+// continuation lines are indented under the text, not under the label.
+func (t *terminal) wrapped(lead, label, text string, style func(string) string) {
+	hang := lead + strings.Repeat(" ", utf8.RuneCountInString(label))
+	for i, l := range wrap(text, t.width-utf8.RuneCountInString(hang)) {
 		if i == 0 {
-			prefix = first
+			t.line(lead + label + style(l))
+		} else {
+			t.line(hang + style(l))
 		}
-		t.line(prefix + style(l))
 	}
 }
 
@@ -326,11 +332,18 @@ func wrap(text string, width int) []string {
 	var lines []string
 	var cur []string
 	n := 0
+	var words []string
 	for _, word := range strings.Fields(text) {
-		wl := utf8.RuneCountInString(word)
-		if wl > width {
-			word, wl = truncate(word, width), width
+		// A word longer than a line (a long resource name) is split, never
+		// cut, so no information is lost.
+		for r := []rune(word); len(r) > 0; {
+			k := min(len(r), width)
+			words = append(words, string(r[:k]))
+			r = r[k:]
 		}
+	}
+	for _, word := range words {
+		wl := utf8.RuneCountInString(word)
 		if n > 0 && n+1+wl > width {
 			lines = append(lines, strings.Join(cur, " "))
 			cur, n = nil, 0

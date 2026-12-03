@@ -126,7 +126,7 @@ func TestKnownServicesTableIsConsistent(t *testing.T) {
 			t.Errorf("duplicate entry for %s", k)
 		}
 		seen[k] = true
-		if s.name == "" || s.risk == "" || s.cat.topic == "" || s.cat.fix == "" || (s.proto != "tcp" && s.proto != "udp") {
+		if s.name == "" || s.risk == "" || s.cat.topic == "" || s.cat.fix == "" || s.cat.remedy == "" || (s.proto != "tcp" && s.proto != "udp") {
 			t.Errorf("incomplete entry: %+v", s)
 		}
 	}
@@ -309,5 +309,65 @@ func TestFirewallNotes(t *testing.T) {
 	}
 	if !strings.Contains(NoteNoFirewall, "Hetzner Cloud Firewall") {
 		t.Fatal("note text changed")
+	}
+}
+
+// The detailed fix of a host listener agrees with its "How to fix" line; the
+// generic text is only for unknown services.
+func TestHostRemediationMatchesCategory(t *testing.T) {
+	tests := []struct {
+		name      string
+		l         listener
+		wantFix   string
+		wantText  []string
+		wantTitle string
+	}{
+		{name: "node_exporter", l: hostListener("tcp", "::", 9100, "node_exporter"), wantFix: catMetrics.fix,
+			wantText: []string{"Prometheus server", "port 9100 proto tcp"}, wantTitle: "node_exporter listens on 9100/tcp on all interfaces"},
+		{name: "ssh", l: hostListener("tcp", "0.0.0.0", 22, "sshd"), wantFix: catSSH.fix,
+			wantText: []string{"key-only authentication", "PasswordAuthentication no"}, wantTitle: "SSH (sshd) listens on 22/tcp on all interfaces"},
+		{name: "redis", l: hostListener("tcp", "0.0.0.0", 6379, "redis-server"), wantFix: catData.fix,
+			wantText: []string{"authentication", "trusted IPs"}, wantTitle: "Redis (redis-server) listens on 6379/tcp on all interfaces"},
+		{name: "kubelet", l: hostListener("tcp", "::", 10250, "k3s-server"), wantFix: catControl.fix,
+			wantText: []string{"Never make this port reachable", "private network"}},
+		{name: "kubernetes api", l: hostListener("tcp", "::", 6443, "k3s-server"), wantFix: catKubeAPI.fix,
+			wantText: []string{"admins and CI", "VPN"}},
+		{name: "wireguard", l: hostListener("udp", "::", 51820, ""), wantFix: catVPN.fix, wantText: []string{"peer keys"}},
+		{name: "unknown", l: hostListener("tcp", "0.0.0.0", 12345, "myapp"), wantFix: catOther.fix,
+			wantText: []string{"If the service is only used locally", "port 12345 proto tcp"}, wantTitle: "unknown service (myapp) listens on 12345/tcp on all interfaces"},
+	}
+	generic := "If the service is only used locally"
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := analyzeOne(t, input{isRoot: true, listeners: []listener{tt.l}})
+			if f.Summary.Fix != tt.wantFix {
+				t.Fatalf("short fix = %q, want %q", f.Summary.Fix, tt.wantFix)
+			}
+			for _, w := range tt.wantText {
+				if !strings.Contains(f.Remediation, w) {
+					t.Errorf("remediation %q lacks %q", f.Remediation, w)
+				}
+			}
+			if tt.wantFix != catOther.fix && strings.Contains(f.Remediation, generic) {
+				t.Errorf("known service got the generic fix: %q", f.Remediation)
+			}
+			if tt.wantTitle != "" && f.Title != tt.wantTitle {
+				t.Errorf("title = %q, want %q", f.Title, tt.wantTitle)
+			}
+		})
+	}
+}
+
+func TestWho(t *testing.T) {
+	tests := []struct{ service, source, want string }{
+		{"node_exporter", "node_exporter", "node_exporter"},
+		{"etcd", "ETCD", "etcd"},
+		{"Redis", "redis-server", "Redis (redis-server)"},
+		{"flannel VXLAN", "kernel socket", "flannel VXLAN (kernel socket)"},
+	}
+	for _, tt := range tests {
+		if got := who(tt.service, tt.source); got != tt.want {
+			t.Errorf("who(%q, %q) = %q, want %q", tt.service, tt.source, got, tt.want)
+		}
 	}
 }

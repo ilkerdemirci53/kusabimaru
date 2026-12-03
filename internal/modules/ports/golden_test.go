@@ -75,6 +75,7 @@ func k3sServer() *discovery.Env {
 		{"tcp", "0.0.0.0", 30774, 5022},
 		{"tcp", "127.0.0.1", 10248, 5023},
 		{"tcp", "127.0.0.1", 6444, 5024},
+		{"tcp", "::", 9100, 5030},
 		{"udp", "0.0.0.0", 8472, 0},
 		{"udp", "10.0.0.5", 68, 5010},
 		{"udp", "127.0.0.53", 53, 5011},
@@ -82,6 +83,7 @@ func k3sServer() *discovery.Env {
 	addProcess(fsys, "1", "systemd", map[string]string{"40": "socket:[5001]", "41": "socket:[5002]"})
 	addProcess(fsys, "640", "systemd-network", map[string]string{"12": "socket:[5010]"})
 	addProcess(fsys, "650", "systemd-resolve", map[string]string{"13": "socket:[5011]"})
+	addProcess(fsys, "700", "node_exporter", map[string]string{"3": "socket:[5030]"})
 	addProcess(fsys, "812", "sshd", map[string]string{"3": "socket:[5001]", "4": "socket:[5002]"})
 	addProcess(fsys, "900", "k3s-server", map[string]string{
 		"7": "socket:[5020]", "8": "socket:[5021]", "9": "socket:[5022]", "10": "socket:[5023]", "11": "socket:[5024]",
@@ -126,6 +128,7 @@ func TestK3sServerScenario(t *testing.T) {
 		"high ports/k8s-nodeport k8s service perapole-dev/redis-nodeport 30379/tcp->6379",
 		"medium ports/host-listener host [::]:6443 (k3s-server)",
 		"low ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
+		"low ports/host-listener host [::]:9100 (node_exporter)",
 		"info ports/k8s-ingress k8s ingress perapole-dev/api",
 		"info ports/k8s-ingress k8s ingress perapole-dev/app",
 		"info ports/k8s-loadbalancer k8s service kube-system/traefik 443/tcp->websecure",
@@ -155,6 +158,7 @@ func TestGolden(t *testing.T) {
 		{file: "k3s_narrow.golden", opts: report.Options{Width: 60}},
 		{file: "k3s_all.golden", opts: report.Options{Width: 100, ShowAll: true}},
 		{file: "k3s_details.golden", opts: report.Options{Width: 100, Details: true}},
+		{file: "k3s_details_narrow.golden", opts: report.Options{Width: 60, Details: true}},
 		{file: "k3s_nonroot.golden", opts: report.Options{Width: 100},
 			notes: []string{"Not running as root: process names and UFW rules may be missing. Use sudo for a full report."}},
 		{file: "empty.golden", opts: report.Options{Width: 100}},

@@ -412,6 +412,16 @@ func listenerFindings(listeners []listener, fw *firewall.UFW, isRoot bool, claim
 	return out
 }
 
+// who names the service and, if it differs, the process exposing it:
+// "Redis (redis-server)", but "node_exporter" rather than
+// "node_exporter (node_exporter)".
+func who(service, source string) string {
+	if strings.EqualFold(service, source) {
+		return service
+	}
+	return service + " (" + source + ")"
+}
+
 func listenerFinding(g *hostPort, verdict firewall.Verdict, isRoot bool) report.Finding {
 	candidates := []func() (knownService, bool){byPort(g.key.proto, int64(g.key.port))}
 	for _, p := range g.processes {
@@ -437,19 +447,14 @@ func listenerFinding(g *hostPort, verdict firewall.Verdict, isRoot bool) report.
 	loc := location(g.addrs)
 
 	f := report.Finding{
-		Module:   name,
-		Rule:     RuleHostListener,
-		Severity: svc.severity,
-		Resource: "host " + strings.Join(eps, ",") + procs,
-		Title:    fmt.Sprintf("%s (%s) listens on %s on %s", svc.name, source, g.key, loc),
-		Detail:   joinSentences(svc.risk, kernelNote),
-		Remediation: fmt.Sprintf("If the service is only used locally, bind it to 127.0.0.1 or ::1. Otherwise allow only trusted sources, e.g. `ufw allow from <trusted-ip> to any port %d proto %s`.",
-			g.key.port, g.key.proto),
-		Summary: summary(g.key, svc, source, loc),
-	}
-	if svc.cat == catControl {
-		f.Remediation = fmt.Sprintf("Never make this port reachable from the internet. Allow it only from the cluster's private network, in the provider firewall or with UFW (e.g. `ufw allow from 10.0.0.0/8 to any port %d proto %s`).",
-			g.key.port, g.key.proto)
+		Module:      name,
+		Rule:        RuleHostListener,
+		Severity:    svc.severity,
+		Resource:    "host " + strings.Join(eps, ",") + procs,
+		Title:       fmt.Sprintf("%s listens on %s on %s", who(svc.name, source), g.key, loc),
+		Detail:      joinSentences(svc.risk, kernelNote),
+		Remediation: svc.cat.hostRemedy(g.key),
+		Summary:     summary(g.key, svc, source, loc),
 	}
 	switch verdict {
 	case firewall.VerdictDenied:

@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -8,24 +9,63 @@ import (
 )
 
 // category groups services that share a one-line fix in the "How to fix"
-// section.
+// section. remedy is the full remediation for a host listener, formatted
+// with the port (%[1]d) and protocol (%[2]s), and must agree with fix.
 type category struct {
-	topic string
-	fix   string
+	topic  string
+	fix    string
+	remedy string
 }
 
 var (
-	catData       = category{"Databases, caches & registries", "Keep internal (localhost / ClusterIP), or allow only trusted IPs"}
-	catControl    = category{"Control-plane & overlay ports", "Never expose publicly; restrict to the private network"}
-	catKubeAPI    = category{"Kubernetes API", "Allow only trusted IPs (admins, CI)"}
-	catSSH        = category{"SSH", "Key-only auth; allow only trusted IPs where possible"}
-	catMetrics    = category{"Metrics exporters", "Allow only your Prometheus server"}
-	catVPN        = category{"VPN", "Usually intentional; keep peer keys private"}
-	catOther      = category{"Other exposed ports", "Bind to localhost if not needed externally, or allow only trusted IPs"}
-	catIngressCtl = category{"Ingress controller", "Expected; serve HTTPS and keep it updated"}
-	catIngress    = category{"Ingresses", "Add TLS (e.g. cert-manager) and redirect HTTP to HTTPS"}
-	catDockerUFW  = category{"Docker & UFW", "Publish on 127.0.0.1, or filter in the DOCKER-USER chain"}
+	catData = category{
+		topic:  "Databases, caches & registries",
+		fix:    "Keep internal (localhost / ClusterIP), or allow only trusted IPs",
+		remedy: "Bind it to 127.0.0.1 or ::1 if only local clients use it. Otherwise enable authentication and allow only trusted IPs, e.g. `ufw allow from <trusted-ip> to any port %[1]d proto %[2]s`.",
+	}
+	catControl = category{
+		topic:  "Control-plane & overlay ports",
+		fix:    "Never expose publicly; restrict to the private network",
+		remedy: "Never make this port reachable from the internet. Allow it only from the cluster's private network, in the provider firewall or with UFW (e.g. `ufw allow from 10.0.0.0/8 to any port %[1]d proto %[2]s`).",
+	}
+	catKubeAPI = category{
+		topic:  "Kubernetes API",
+		fix:    "Allow only trusted IPs (admins, CI)",
+		remedy: "Allow only the IPs of admins and CI, e.g. `ufw allow from <admin-ip> to any port %[1]d proto %[2]s`, or reach the API through a VPN or an SSH tunnel.",
+	}
+	catSSH = category{
+		topic:  "SSH",
+		fix:    "Key-only auth; allow only trusted IPs where possible",
+		remedy: "Use key-only authentication (PasswordAuthentication no, PermitRootLogin prohibit-password) and, where possible, allow only trusted IPs, e.g. `ufw allow from <trusted-ip> to any port %[1]d proto %[2]s`.",
+	}
+	catMetrics = category{
+		topic:  "Metrics exporters",
+		fix:    "Allow only your Prometheus server",
+		remedy: "Allow only your Prometheus server, e.g. `ufw allow from <prometheus-ip> to any port %[1]d proto %[2]s`, or bind the exporter to a private address.",
+	}
+	catVPN = category{
+		topic:  "VPN",
+		fix:    "Usually intentional; keep peer keys private",
+		remedy: "This is usually intentional. Keep peer keys private and remove peers that are no longer used.",
+	}
+	catOther = category{
+		topic:  "Other exposed ports",
+		fix:    "Bind to localhost if not needed externally, or allow only trusted IPs",
+		remedy: "If the service is only used locally, bind it to 127.0.0.1 or ::1. Otherwise allow only trusted sources, e.g. `ufw allow from <trusted-ip> to any port %[1]d proto %[2]s`.",
+	}
+	catIngressCtl = category{topic: "Ingress controller", fix: "Expected; serve HTTPS and keep it updated"}
+	catIngress    = category{topic: "Ingresses", fix: "Add TLS (e.g. cert-manager) and redirect HTTP to HTTPS"}
+	catDockerUFW  = category{topic: "Docker & UFW", fix: "Publish on 127.0.0.1, or filter in the DOCKER-USER chain"}
 )
+
+// hostRemedy is the full remediation for a host listener in this category.
+func (c category) hostRemedy(k portKey) string {
+	r := c.remedy
+	if r == "" {
+		r = catOther.remedy
+	}
+	return fmt.Sprintf(r, k.port, k.proto)
+}
 
 // knownService describes a well-known port. To recognise a new service, add
 // one entry to knownServices.

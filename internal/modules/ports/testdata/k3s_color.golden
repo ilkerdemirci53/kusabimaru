@@ -12,8 +12,9 @@
 [33mMEDIUM[0m (1)
   [36m6443/tcp[0m    [1mKubernetes API[0m   [2mk3s-server[0m      [2mall interfaces[0m
 
-[34mLOW[0m (1)
+[34mLOW[0m (2)
   [36m22/tcp[0m      [1mSSH[0m              [2msshd[0m            [2mall interfaces[0m
+  [36m9100/tcp[0m    [1mnode_exporter[0m    [2mnode_exporter[0m   [2mall interfaces[0m
 
 [2m+ 4 info (ingress, traefik) · use --all to show[0m
 
@@ -25,5 +26,6 @@
   Databases, caches & registries  Keep internal (localhost / ClusterIP), or allow only trusted IPs
   Kubernetes API                  Allow only trusted IPs (admins, CI)
   SSH                             Key-only auth; allow only trusted IPs where possible
+  Metrics exporters               Allow only your Prometheus server
 
-[2m11 findings · run with --details for full explanations[0m
+[2m12 findings · run with --details for full explanations[0m

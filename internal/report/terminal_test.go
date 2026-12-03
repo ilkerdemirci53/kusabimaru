@@ -223,3 +223,55 @@ func TestWrap(t *testing.T) {
 		t.Fatalf("wrap = %q", got)
 	}
 }
+
+func TestDetailsAndNotesWrapWithoutLosingText(t *testing.T) {
+	fix := "Allow only your Prometheus server, e.g. `ufw allow from <prometheus-ip> to any port 9100 proto tcp`, or bind the exporter to a private address."
+	long := "k8s service a-namespace-with-a-name-far-longer-than-any-terminal-line-could-ever-hold/x"
+	f := portFinding(SeverityLow, "9100/tcp", "node_exporter", "node_exporter", "all interfaces", "Metrics exporters", "Allow only your Prometheus server", "Detail text that is long enough to need several lines at this width.")
+	f.Remediation, f.Resource = fix, long
+	r := Report{Command: "ports", Notes: []string{"No host firewall (UFW) found. Provider firewalls such as Hetzner Cloud Firewall may still block these; kusabi can't see them."},
+		Sections: []Section{{Module: "ports", Findings: []Finding{f}}}}
+
+	for _, width := range []int{40, 60, 100} {
+		out := renderString(t, r, Options{Width: width, Details: true})
+		lines := strings.Split(out, "\n")
+		for _, l := range lines {
+			if n := utf8.RuneCountInString(l); n > width {
+				t.Errorf("width %d: %d runes: %q", width, n, l)
+			}
+		}
+		for i, l := range lines {
+			if strings.HasPrefix(l, "      Fix: ") {
+				for _, next := range lines[i+1:] {
+					if !strings.HasPrefix(next, "           ") {
+						break
+					}
+					if strings.HasPrefix(next, "            ") {
+						t.Errorf("width %d: fix continuation over-indented: %q", width, next)
+					}
+				}
+			}
+		}
+		// Every word survives wrapping: details are wrapped, never cut.
+		flat := strings.Join(strings.Fields(out), " ")
+		for _, text := range []string{fix, f.Detail, r.Notes[0], "Allow only your Prometheus server"} {
+			if !strings.Contains(flat, text) {
+				t.Errorf("width %d: text lost or cut: %q", width, text)
+			}
+		}
+		if !strings.Contains(strings.ReplaceAll(out, "\n      ", ""), strings.TrimPrefix(long, "k8s service ")) {
+			t.Errorf("width %d: long resource was cut", width)
+		}
+	}
+
+	narrow := renderString(t, r, Options{Width: 40, Details: true})
+	for _, want := range []string{
+		"      Fix: Allow only your Prometheus\n           server,",
+		"! No host firewall (UFW) found. Provider\n  firewalls such as Hetzner Cloud\n",
+		"  Metrics exporters  Allow only your\n                     Prometheus server\n",
+	} {
+		if !strings.Contains(narrow, want) {
+			t.Errorf("missing %q in:\n%s", want, narrow)
+		}
+	}
+}

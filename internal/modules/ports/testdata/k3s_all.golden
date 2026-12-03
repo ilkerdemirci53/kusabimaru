@@ -12,8 +12,9 @@ HIGH (3)
 MEDIUM (1)
   6443/tcp    Kubernetes API   k3s-server        all interfaces
 
-LOW (1)
+LOW (2)
   22/tcp      SSH              sshd              all interfaces
+  9100/tcp    node_exporter    node_exporter     all interfaces
 
 INFO (4)
   443/tcp     ingress          api.example.com   perapole-dev/api
@@ -29,6 +30,7 @@ How to fix
   Databases, caches & registries  Keep internal (localhost / ClusterIP), or allow only trusted IPs
   Kubernetes API                  Allow only trusted IPs (admins, CI)
   SSH                             Key-only auth; allow only trusted IPs where possible
+  Metrics exporters               Allow only your Prometheus server
   Ingress controller              Expected; serve HTTPS and keep it updated
 
-11 findings · run with --details for full explanations
+12 findings · run with --details for full explanations

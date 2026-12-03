@@ -12,8 +12,9 @@ HIGH (3)
 MEDIUM (1)
   6443/tcp    Kubernetes API   k3s-server      all interfac…
 
-LOW (1)
+LOW (2)
   22/tcp      SSH              sshd            all interfac…
+  9100/tcp    node_exporter    node_exporter   all interfac…
 
 + 4 info (ingress, traefik) · use --all to show
 
@@ -22,9 +23,17 @@ LOW (1)
   see them.
 
 How to fix
-  Control-plane & overlay ports  Never expose publicly; res…
-  Databases, caches & registri…  Keep internal (localhost /…
-  Kubernetes API                 Allow only trusted IPs (ad…
-  SSH                            Key-only auth; allow only …
+  Control-plane & overlay ports  Never expose publicly;
+                                 restrict to the private
+                                 network
+  Databases, caches & registri…  Keep internal (localhost /
+                                 ClusterIP), or allow only
+                                 trusted IPs
+  Kubernetes API                 Allow only trusted IPs
+                                 (admins, CI)
+  SSH                            Key-only auth; allow only
+                                 trusted IPs where possible
+  Metrics exporters              Allow only your Prometheus
+                                 server
 
-11 findings · run with --details for full explanations
+12 findings · run with --details for full explanations
