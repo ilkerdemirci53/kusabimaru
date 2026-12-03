@@ -1,0 +1,89 @@
+// Package report defines the Finding model shared by all modules and renders
+// findings as a table, JSON or SARIF.
+package report
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Severity ranks how urgent a finding is.
+type Severity int
+
+// Severity levels, ordered from least to most severe.
+const (
+	SeverityInfo Severity = iota
+	SeverityLow
+	SeverityMedium
+	SeverityHigh
+	SeverityCritical
+)
+
+var severityNames = [...]string{"info", "low", "medium", "high", "critical"}
+
+func (s Severity) String() string {
+	if s < SeverityInfo || s > SeverityCritical {
+		return fmt.Sprintf("severity(%d)", int(s))
+	}
+	return severityNames[s]
+}
+
+// MarshalText encodes the severity as its lowercase name.
+func (s Severity) MarshalText() ([]byte, error) {
+	if s < SeverityInfo || s > SeverityCritical {
+		return nil, fmt.Errorf("invalid severity %d", int(s))
+	}
+	return []byte(s.String()), nil
+}
+
+// UnmarshalText decodes a lowercase severity name.
+func (s *Severity) UnmarshalText(b []byte) error {
+	v, err := ParseSeverity(string(b))
+	if err != nil {
+		return err
+	}
+	*s = v
+	return nil
+}
+
+// ParseSeverity parses a severity name such as "high".
+func ParseSeverity(name string) (Severity, error) {
+	for i, n := range severityNames {
+		if strings.EqualFold(name, n) {
+			return Severity(i), nil
+		}
+	}
+	return 0, fmt.Errorf("unknown severity %q (want one of %s)", name, strings.Join(severityNames[:], ", "))
+}
+
+// Finding is a single issue reported by a module.
+type Finding struct {
+	Module string `json:"module"`
+	// Rule is a stable identifier such as "ports/docker-ufw-bypass", used to
+	// group findings across runs (for example as the SARIF ruleId).
+	Rule        string   `json:"rule"`
+	Severity    Severity `json:"severity"`
+	Title       string   `json:"title"`
+	Detail      string   `json:"detail,omitempty"`
+	Resource    string   `json:"resource,omitempty"`
+	Remediation string   `json:"remediation,omitempty"`
+}
+
+// Sort orders findings by descending severity, then module, resource and title.
+func Sort(findings []Finding) {
+	slices.SortStableFunc(findings, func(a, b Finding) int {
+		return cmp.Or(
+			cmp.Compare(b.Severity, a.Severity),
+			cmp.Compare(a.Module, b.Module),
+			cmp.Compare(a.Resource, b.Resource),
+			cmp.Compare(a.Title, b.Title),
+		)
+	})
+}
+
+// AnyAtLeast reports whether any finding has at least the given severity.
+func AnyAtLeast(findings []Finding, threshold Severity) bool {
+	return slices.ContainsFunc(findings, func(f Finding) bool { return f.Severity >= threshold })
+}

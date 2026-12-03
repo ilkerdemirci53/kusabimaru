@@ -1,0 +1,94 @@
+# CLAUDE.md
+
+Guidance for Claude Code (and other contributors) working in this repository.
+
+## Project
+
+**kusabimaru** is an open-source (MIT) DevOps toolkit for Ubuntu/Debian VPS/VDS hosts.
+It inspects the host, Docker containers and Kubernetes (k3s, microk8s) workloads and reports findings.
+
+- Go module: `github.com/ilkerdemirci53/kusabimaru`
+- Binary: `kusabi` (cobra CLI)
+- Targets: Linux only, `amd64` + `arm64`, `CGO_ENABLED=0`, single static binary.
+
+## Hard rules
+
+- **Never run git commit, push, tag or branch operations.** Only create/edit files. The maintainer commits.
+- **Security is the top priority.** Code with a security flaw is never acceptable.
+- Code must be readable, maintainable and scalable: new modules are added continuously.
+- Keep comments minimal. Code should explain itself; comment only to explain *why*, plus short godoc on exported identifiers.
+- All identifiers, log and output messages are in English.
+- Keep dependencies minimal; prefer the standard library.
+- Keep `README.md` content; only update parts that contradict the implementation.
+
+## Layout
+
+```
+cmd/kusabi/main.go       entry point (wires dependencies, exit codes)
+internal/cli/            root command, global flags, one file per subcommand
+internal/module/         Module interface + registry
+internal/report/         Finding model + renderers (table/json/sarif)
+internal/discovery/      Env: Docker and Kubernetes client detection, privilege info
+internal/modules/<name>/ one package per module (ports, eol, cron, ...)
+```
+
+## Architecture
+
+```go
+type Module interface {
+    Name() string
+    Description() string
+    Run(ctx context.Context, env *discovery.Env) ([]report.Finding, error)
+}
+```
+
+- Adding a module = new package under `internal/modules/` + one line in the registry. CLI subcommands are generated from the registry.
+- Modules never import each other; shared needs live in common `internal/` packages.
+- Everything touching the outside world (filesystem, `/proc`, Docker, Kubernetes, firewall) sits behind small interfaces so modules can be tested with fakes.
+- No global state, no side effects in `init()`. Pass dependencies explicitly.
+- Every operation takes a `context.Context`; network and daemon calls have timeouts.
+
+## Security requirements
+
+- Read-only by default; the tool never changes the system. `install-timer` is the only mutating command and currently only prints what it would do.
+- No shell execution (`sh -c`, etc.). External commands: `exec.CommandContext` with a fixed absolute binary path and a fixed argument list; never mix user input into commands.
+- Validate any file path built from user input against path traversal.
+- Treat data from `/proc`, Docker and Kubernetes as untrusted: return errors instead of panicking, enforce size limits.
+- Never print secrets (env vars, tokens, kubeconfig contents).
+- Sanitize control characters in terminal output (prevent terminal injection via container names, etc.).
+- Kubernetes access is read-only (get/list).
+- `install.sh`: `set -euo pipefail`, HTTPS only, detect arch, download latest release, verify sha256, abort without installing on failure, install to `/usr/local/bin`, temp files via `mktemp` + `trap` cleanup.
+- CI runs golangci-lint (incl. gosec) and govulncheck; both must be clean.
+
+## Output and errors
+
+- `Finding{Module, Severity(info|low|medium|high|critical), Title, Detail, Resource, Remediation}`
+- Global flags: `--output table|json|sarif` (default colored table, respects `NO_COLOR`), `--fail-on <severity>`.
+- Exit codes: `0` no issues, `1` findings at/above `--fail-on`, `2` runtime error.
+
+## Discovery
+
+- Docker: official Docker Go SDK over the unix socket; silently skipped if absent.
+- Kubernetes: `KUBECONFIG`, `~/.kube/config`, `/etc/rancher/k3s/k3s.yaml`, microk8s config, in that order; skipped if none.
+- Non-root: warn (not error) and state which information will be missing.
+
+## Testing
+
+- Table-driven unit tests; fixtures for `/proc` files, fakes for Docker/K8s/firewall. Tests must never require a real daemon.
+
+## Commands
+
+```
+make build   # static linux binary ./kusabi
+make test    # go test -race ./...
+make lint    # golangci-lint run
+make vuln    # govulncheck ./...
+make run     # go run ./cmd/kusabi
+```
+
+## Definition of done
+
+- `make build`, `make test`, `make lint`, `make vuln` all pass.
+- `./kusabi ports` runs without error on a plain Ubuntu host with no Docker/K8s.
+- Review the change end-to-end for security and report risks and mitigations.
+- Do not commit; list changed files for the maintainer.

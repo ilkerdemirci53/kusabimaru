@@ -11,24 +11,35 @@
 | Command | What it does |
 |---|---|
 | `kusabi ports` | Finds publicly exposed ports on the host, containers and services, and catches Docker bypassing UFW |
-| `kusabi eol` | Detects end-of-life OS, base images and runtimes (Node, Python, PHP, Postgres...) |
-| `kusabi cron` | Watches host crontabs, systemd timers, container crons and CronJobs for missed or failed runs |
+| `kusabi eol` | *(planned)* Detects end-of-life OS, base images and runtimes (Node, Python, PHP, Postgres...) |
+| `kusabi cron` | *(planned)* Watches host crontabs, systemd timers, container crons and CronJobs for missed or failed runs |
 
 More modules are on the way. Have an idea? Open an issue.
 
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<user>/kusabimaru/main/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/ilkerdemirci53/kusabimaru/main/install.sh | bash
 ```
+
+The script downloads the latest release for your architecture (amd64/arm64), verifies its SHA-256 checksum and installs `kusabi` to `/usr/local/bin`. A `.deb` package is attached to every release as well.
 
 ## Usage
 
 ```bash
 kusabi ports              # human-readable table
 kusabi eol --output json  # JSON output for pipelines
-kusabi install-timer      # run checks periodically via systemd
+kusabi ports -o sarif     # SARIF for code scanning tools
+kusabi install-timer      # preview the systemd timer that runs checks periodically (dry run for now)
 ```
+
+kusabi is read-only: it never changes your system. Run it with `sudo` for a complete report; without root it warns and skips what it cannot read (process names, UFW rules, the Docker socket, k3s/microk8s kubeconfigs).
+
+`--fail-on <severity>` (default `high`, or `none`) sets the exit code: `0` no findings at that level, `1` findings at or above it, `2` runtime error. Colors follow [`NO_COLOR`](https://no-color.org).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add a module and [TODO.md](TODO.md) for the roadmap.
 
 ## License
 

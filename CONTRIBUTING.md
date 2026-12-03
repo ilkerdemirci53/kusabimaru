@@ -1,0 +1,39 @@
+# Contributing
+
+Thanks for helping! Bugs and ideas go to GitHub issues; code goes through pull requests.
+Please read [CLAUDE.md](CLAUDE.md) for the project rules (security first, read-only, minimal dependencies).
+
+## Development
+
+```bash
+make build   # static linux binary ./kusabi
+make test    # unit tests (no Docker or Kubernetes needed)
+make lint    # golangci-lint, including gosec
+make vuln    # govulncheck
+```
+
+## Adding a module
+
+1. Create a package under `internal/modules/<name>/` with a type that implements
+   `module.Module` (`Name`, `Description`, `Run`). The name must match `^[a-z][a-z0-9-]*$`;
+   it becomes the CLI subcommand.
+2. Register it with one line in `internal/modules/modules.go`. The `kusabi <name>`
+   command, global flags and `install-timer` entry are generated from the registry.
+3. Read the outside world only through `discovery.Env`: `env.FS` for files (`/proc`, `/etc`),
+   `env.Docker` and `env.Kubernetes` for daemons (nil when absent). Need something new?
+   Add a small interface to `internal/discovery`, never call an SDK from a module.
+4. Return `report.Finding`s with a stable `Rule` such as `<name>/<check>`, a clear `Title`,
+   the `Detail` explaining why it matters and an actionable `Remediation`.
+5. Modules must not import each other. Shared code belongs in a common `internal/` package
+   (for example `internal/firewall`, `internal/hostfs`).
+6. Write table-driven tests with fixtures (`testing/fstest.MapFS`) and fakes; tests must not
+   need a real daemon.
+
+### Rules of thumb
+
+- Never modify the system, never run a shell. If an external binary is unavoidable, use
+  `exec.CommandContext` with a fixed absolute path and fixed arguments.
+- Treat everything you read as untrusted: limit sizes (`internal/hostfs`), return errors instead
+  of panicking. Output is sanitized centrally by `internal/report`.
+- Never put secrets (environment variables, tokens, kubeconfig contents) into findings or errors.
+- Every network or daemon call takes a `context.Context` and has a timeout.

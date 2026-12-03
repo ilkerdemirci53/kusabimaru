@@ -1,0 +1,66 @@
+version: 2
+
+project_name: kusabimaru
+
+before:
+  hooks:
+    - go mod verify
+
+builds:
+  - id: kusabi
+    main: ./cmd/kusabi
+    binary: kusabi
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .ShortCommit }} -X main.date={{ .Date }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: kusabi
+    formats:
+      - tar.gz
+    # install.sh depends on this name: kusabi_<version>_linux_<arch>.tar.gz
+    name_template: "kusabi_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+nfpms:
+  - id: kusabi
+    package_name: kusabi
+    file_name_template: "kusabi_{{ .Version }}_{{ .Arch }}"
+    homepage: https://github.com/ilkerdemirci53/kusabimaru
+    maintainer: Ilker Demirci <ilkerdemirci53@users.noreply.github.com>
+    description: A small blade for keeping your servers in check. Read-only checks for Ubuntu/Debian hosts, Docker and Kubernetes.
+    license: MIT
+    section: admin
+    formats:
+      - deb
+    bindir: /usr/bin
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  github:
+    owner: ilkerdemirci53
+    name: kusabimaru
+  draft: false
+  prerelease: auto

@@ -1,0 +1,52 @@
+package report
+
+import (
+	"strings"
+	"unicode"
+)
+
+// MaxFieldRunes caps every rendered text field so hostile input cannot flood
+// the output.
+const MaxFieldRunes = 1024
+
+// Sanitize makes untrusted text safe to print to a terminal: it drops control
+// and invisible formatting characters (ANSI escapes, bidi overrides, ...),
+// turns line breaks and tabs into spaces and truncates to MaxFieldRunes.
+func Sanitize(s string) string {
+	var b strings.Builder
+	b.Grow(min(len(s), MaxFieldRunes))
+	n := 0
+	for _, r := range s {
+		if n == MaxFieldRunes {
+			b.WriteRune('…')
+			break
+		}
+		switch {
+		case r == '\n' || r == '\r' || r == '\t':
+			r = ' '
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
+			continue
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return b.String()
+}
+
+func sanitizeFinding(f Finding) Finding {
+	f.Module = Sanitize(f.Module)
+	f.Rule = Sanitize(f.Rule)
+	f.Title = Sanitize(f.Title)
+	f.Detail = Sanitize(f.Detail)
+	f.Resource = Sanitize(f.Resource)
+	f.Remediation = Sanitize(f.Remediation)
+	return f
+}
+
+func sanitizeAll(findings []Finding) []Finding {
+	out := make([]Finding, len(findings))
+	for i, f := range findings {
+		out[i] = sanitizeFinding(f)
+	}
+	return out
+}
