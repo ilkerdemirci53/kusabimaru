@@ -96,13 +96,13 @@ func k3sServer() *discovery.Env {
 	return &discovery.Env{
 		IsRoot: true,
 		FS:     fsys,
-		Addrs: []netip.Addr{
-			netip.MustParseAddr("127.0.0.1"),
-			netip.MustParseAddr("10.0.0.5"),
-			netip.MustParseAddr("100.101.102.103"), // Tailscale (CGNAT)
-			netip.MustParseAddr("198.51.100.7"),
-			netip.MustParseAddr("fe80::1"),
-			netip.MustParseAddr("2001:db8::7"),
+		Addrs: []discovery.IfaceAddr{
+			{Interface: "lo", Loopback: true, Addr: netip.MustParseAddr("127.0.0.1")},
+			{Interface: "ens10", Addr: netip.MustParseAddr("10.0.0.5")},
+			{Interface: "tailscale0", Addr: netip.MustParseAddr("100.101.102.103")}, // CGNAT
+			{Interface: "eth0", Addr: netip.MustParseAddr("198.51.100.7")},
+			{Interface: "eth0", Addr: netip.MustParseAddr("fe80::1")},
+			{Interface: "eth0", Addr: netip.MustParseAddr("2001:db8::7")},
 		},
 		Kubernetes: fakeKube{
 			services: []discovery.Service{
@@ -185,7 +185,7 @@ func TestGolden(t *testing.T) {
 			}
 			r := report.Report{
 				Command: "ports", Host: "k3s-node-1", Notes: tt.notes,
-				Sections: []report.Section{{Module: name, Findings: res.Findings, Notes: res.Notes, OK: res.OK}},
+				Sections: []report.Section{{Module: name, Findings: res.Findings, Notes: res.Notes, VerifyNotes: res.VerifyNotes, OK: res.OK}},
 			}
 			if tt.accept {
 				r.Sections[0].Findings = slices.Clone(r.Sections[0].Findings)

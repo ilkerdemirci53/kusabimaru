@@ -47,6 +47,8 @@ type Section struct {
 	Findings []Finding
 	// Notes apply to many findings of the module, e.g. "no host firewall".
 	Notes []string
+	// VerifyNotes follow the "Verify from outside" commands (terminal only).
+	VerifyNotes []string
 	// OK is shown when there are no findings, e.g. "No exposed ports found".
 	OK string
 }

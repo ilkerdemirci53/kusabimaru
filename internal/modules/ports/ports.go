@@ -77,6 +77,7 @@ func (*Module) Run(ctx context.Context, env *discovery.Env) (module.Result, erro
 		}
 	}
 
+	routes := readDefaultRoutes(env.FS)
 	findings, notes := analyze(input{
 		firewall:   fw,
 		isRoot:     env.IsRoot,
@@ -85,6 +86,12 @@ func (*Module) Run(ctx context.Context, env *discovery.Env) (module.Result, erro
 		services:   services,
 		ingresses:  ingresses,
 		hostAddrs:  env.Addrs,
+		routes:     routes,
 	})
-	return module.Result{Findings: findings, Notes: notes, OK: okMessage}, errors.Join(errs...)
+	return module.Result{
+		Findings:    findings,
+		Notes:       notes,
+		VerifyNotes: chooseTarget(env.Addrs, routes).notes(),
+		OK:          okMessage,
+	}, errors.Join(errs...)
 }

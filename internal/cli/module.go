@@ -118,7 +118,7 @@ func collect(ctx context.Context, cfg Config, flags *globalFlags, mods []module.
 		res, err := runOne(ctx, m, env)
 		// Cloned: acceptances are applied in place and must not leak into
 		// data the module keeps.
-		run.sections = append(run.sections, report.Section{Module: m.Name(), Findings: slices.Clone(res.Findings), Notes: res.Notes, OK: res.OK})
+		run.sections = append(run.sections, report.Section{Module: m.Name(), Findings: slices.Clone(res.Findings), Notes: res.Notes, VerifyNotes: res.VerifyNotes, OK: res.OK})
 		if err != nil {
 			run.errs = append(run.errs, fmt.Errorf("%s: %w", m.Name(), err))
 		} else {

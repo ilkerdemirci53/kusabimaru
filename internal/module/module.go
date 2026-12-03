@@ -28,6 +28,9 @@ type Result struct {
 	// Notes apply to many findings at once (e.g. "no host firewall") and are
 	// printed once instead of in every finding.
 	Notes []string
+	// VerifyNotes are printed under the "Verify from outside" commands, e.g.
+	// addresses that were not used as the target on purpose.
+	VerifyNotes []string
 	// OK is printed when there are no findings, e.g. "No exposed ports found".
 	OK string
 }

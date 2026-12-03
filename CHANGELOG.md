@@ -84,5 +84,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `kusabi accept remove` printed "Removing ..." before finding out that nothing matched. It
   now checks first and prints only "No accepted risk matches ..." (exit code 2), or "Removed ...".
+- Reachability hints on failover hosts: a floating IP configured on `lo` (or a secondary IP)
+  could be picked as the address to test, so on the standby server the hint probed the active
+  one. The address now comes from the interface of the default route (`/proc/net/route`,
+  `/proc/net/ipv6_route`), else the first public address as before; public IPs on loopback and
+  secondary IPs are never used for ports bound to all interfaces and are listed under the
+  commands ("... is also configured on this host (floating or secondary IP) ..."). Ports bound
+  to a specific IP and LoadBalancer IPs keep their address.
 - A test could fail while removing its temporary directory because the background update
   check wrote its cache after the test ended; tests now wait for it (`update.Checker.Wait`).

@@ -332,6 +332,17 @@ func (t *terminal) verifySummary(sections []Section) {
 			rest = rest[n:]
 		}
 	}
+	var notes []string
+	for _, s := range sections {
+		for _, n := range s.VerifyNotes {
+			if !slices.Contains(notes, n) {
+				notes = append(notes, n)
+			}
+		}
+	}
+	for _, n := range notes {
+		t.wrapped(indent, "", n, func(s string) string { return s })
+	}
 	t.line("")
 }
 

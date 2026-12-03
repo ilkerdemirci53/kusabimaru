@@ -23,9 +23,10 @@ type Env struct {
 	Docker Docker
 	// Kubernetes is nil when no usable kubeconfig was found.
 	Kubernetes Kubernetes
-	// Addrs are the addresses of the host's network interfaces, read locally
-	// (never from an external "what is my IP" service).
-	Addrs []netip.Addr
+	// Addrs are the addresses of the host's network interfaces in the order
+	// the kernel lists them, read locally (never from an external "what is my
+	// IP" service).
+	Addrs []IfaceAddr
 	// Warnings are non-fatal notes for the user, such as missing privileges.
 	Warnings []string
 
@@ -157,17 +158,33 @@ func Discover(ctx context.Context, opts Options) (*Env, error) {
 	return env, nil
 }
 
+// IfaceAddr is one address of a network interface.
+type IfaceAddr struct {
+	// Interface is the interface name, e.g. "eth0" or "lo".
+	Interface string
+	// Loopback is set for loopback interfaces, where failover setups often
+	// configure a floating IP.
+	Loopback bool
+	Addr     netip.Addr
+}
+
 // interfaceAddrs lists interface addresses; failure just means none are
 // known, which only affects hints.
-func interfaceAddrs() []netip.Addr {
-	addrs, err := net.InterfaceAddrs()
+func interfaceAddrs() []IfaceAddr {
+	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
-	var out []netip.Addr
-	for _, a := range addrs {
-		if p, err := netip.ParsePrefix(a.String()); err == nil {
-			out = append(out, p.Addr())
+	var out []IfaceAddr
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if p, err := netip.ParsePrefix(a.String()); err == nil {
+				out = append(out, IfaceAddr{Interface: iface.Name, Loopback: iface.Flags&net.FlagLoopback != 0, Addr: p.Addr().Unmap()})
+			}
 		}
 	}
 	return out

@@ -82,6 +82,7 @@ func sanitizeReport(r Report) Report {
 	for i, s := range r.Sections {
 		s.Module, s.OK = Sanitize(s.Module), Sanitize(s.OK)
 		s.Notes = sanitizeStrings(s.Notes)
+		s.VerifyNotes = sanitizeStrings(s.VerifyNotes)
 		s.Findings = sanitizeAll(s.Findings)
 		sections[i] = s
 	}

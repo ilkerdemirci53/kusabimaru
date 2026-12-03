@@ -43,9 +43,10 @@ type input struct {
 	containers []discovery.Container
 	services   []discovery.Service
 	ingresses  []discovery.Ingress
-	// hostAddrs are the host's interface addresses, used to tell the user
-	// which address to test from outside.
-	hostAddrs []netip.Addr
+	// hostAddrs and routes tell the user which address to test from outside
+	// for ports bound to all interfaces (see chooseTarget).
+	hostAddrs []discovery.IfaceAddr
+	routes    defaultRoutes
 }
 
 // portKey identifies a host port independently of the address it is bound to.
@@ -61,7 +62,7 @@ func (k portKey) String() string { return fmt.Sprintf("%d/%s", k.port, k.proto) 
 // attributed to the owner.
 func analyze(in input) ([]report.Finding, []string) {
 	claimed := map[portKey]bool{}
-	public := publicIP(in.hostAddrs)
+	public := chooseTarget(in.hostAddrs, in.routes).primary
 	var out []report.Finding
 	out = append(out, containerFindings(in.containers, in.firewall, claimed, public)...)
 	out = append(out, serviceFindings(in.services, claimed, public)...)
@@ -123,23 +124,9 @@ func isPublic(a netip.Addr) bool {
 	return a.IsGlobalUnicast() && !a.IsPrivate() && !cgnat.Contains(a)
 }
 
-// publicIP is the host's first public IPv4 address, else its first public
-// IPv6 address, else "" (the renderer then prints a placeholder). It only
-// looks at local interfaces; kusabi never asks an external service.
-func publicIP(addrs []netip.Addr) string {
-	for _, want4 := range []bool{true, false} {
-		for _, a := range addrs {
-			if a = a.Unmap(); a.Is4() == want4 && isPublic(a) {
-				return a.String()
-			}
-		}
-	}
-	return ""
-}
-
 // probe is the endpoint to test from outside for a port bound to addrs: a
 // specific bind address (public first), or the host's public address for
-// ports bound to all interfaces.
+// ports bound to all interfaces ("" makes the renderer print a placeholder).
 func probe(addrs []netip.Addr, public string, key portKey) *report.Probe {
 	if key.proto != "tcp" && key.proto != "udp" {
 		return nil
