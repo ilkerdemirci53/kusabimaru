@@ -15,17 +15,30 @@ import (
 
 // Rule identifiers emitted by this module.
 const (
-	RuleHostListener       = "ports/host-listener"
-	RuleDockerPublished    = "ports/docker-published"
-	RuleDockerIgnoresUFW   = "ports/docker-ufw-bypass"
-	RuleK8sNodePort        = "ports/k8s-nodeport"
-	RuleK8sLoadBalancer    = "ports/k8s-loadbalancer"
-	RuleK8sIngress         = "ports/k8s-ingress"
-	RuleUFWRulesUnreadable = "ports/ufw-rules-unreadable"
+	RuleHostListener     = "ports/host-listener"
+	RuleDockerPublished  = "ports/docker-published"
+	RuleDockerIgnoresUFW = "ports/docker-ufw-bypass"
+	RuleK8sNodePort      = "ports/k8s-nodeport"
+	RuleK8sLoadBalancer  = "ports/k8s-loadbalancer"
+	RuleK8sIngress       = "ports/k8s-ingress"
+)
+
+// Notes shared by many findings, printed once per report.
+const (
+	NoteNoFirewall = "No host firewall (UFW) found. Provider firewalls such as Hetzner Cloud Firewall may still block these; kusabi can't see them."
+	NoteUFWUnread  = "UFW is active but its rules could not be read, so kusabi cannot tell which ports it allows."
+	okMessage      = "No exposed ports found"
+)
+
+const (
+	sourceKernel  = "kernel socket"
+	sourceUnknown = "unknown process"
+	allIfaces     = "all interfaces"
 )
 
 type input struct {
 	firewall   *firewall.UFW
+	isRoot     bool
 	listeners  []listener
 	containers []discovery.Container
 	services   []discovery.Service
@@ -40,21 +53,28 @@ type portKey struct {
 
 func (k portKey) String() string { return fmt.Sprintf("%d/%s", k.port, k.proto) }
 
-// analyze turns raw observations into findings. Host listeners that belong to
-// a Docker or Kubernetes port are reported once, attributed to the owner.
-func analyze(in input) []report.Finding {
+// analyze turns raw observations into findings and shared notes. Host
+// listeners that belong to a Docker or Kubernetes port are reported once,
+// attributed to the owner.
+func analyze(in input) ([]report.Finding, []string) {
 	claimed := map[portKey]bool{}
 	var out []report.Finding
-
-	if in.firewall.Enabled && !in.firewall.RulesReadable {
-		out = append(out, ufwUnreadableFinding())
-	}
 	out = append(out, containerFindings(in.containers, in.firewall, claimed)...)
 	out = append(out, serviceFindings(in.services, claimed)...)
 	out = append(out, ingressFindings(in.ingresses)...)
-	out = append(out, listenerFindings(in.listeners, in.firewall, claimed)...)
+	out = append(out, listenerFindings(in.listeners, in.firewall, in.isRoot, claimed)...)
 	report.Sort(out)
-	return out
+
+	var notes []string
+	switch {
+	case len(out) == 0:
+	case !in.firewall.Enabled:
+		notes = append(notes, NoteNoFirewall)
+	case !in.firewall.RulesReadable && in.isRoot:
+		// Without root the global "not running as root" note covers this.
+		notes = append(notes, NoteUFWUnread)
+	}
+	return out, notes
 }
 
 // exposed reports whether an address is reachable from other hosts. An
@@ -78,15 +98,30 @@ func endpoint(a netip.Addr, port uint16) string {
 	return netip.AddrPortFrom(a, port).String()
 }
 
-func scopeText(addrs []netip.Addr) string {
+// location is the short form ("all interfaces" or the addresses).
+func location(addrs []netip.Addr) string {
 	if allInterfaces(addrs) {
-		return "on all interfaces"
+		return allIfaces
 	}
 	parts := make([]string, len(addrs))
 	for i, a := range addrs {
 		parts[i] = a.String()
 	}
-	return "on " + strings.Join(parts, ", ")
+	return strings.Join(parts, ", ")
+}
+
+func summary(key portKey, svc knownService, source, loc string) report.Summary {
+	return report.Summary{Key: key.String(), Name: svc.name, Source: source, Location: loc, FixTopic: svc.cat.topic, Fix: svc.cat.fix}
+}
+
+func joinSentences(parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 type containerPort struct {
@@ -130,41 +165,50 @@ func containerFinding(g *containerPort, verdict firewall.Verdict) report.Finding
 	if label == "" {
 		label = shortID(c.ID)
 	}
+	svc, known := classify(
+		byPort(g.key.proto, int64(g.containerPort)),
+		byPort(g.key.proto, int64(g.key.port)),
+		byName(g.key.proto, imageName(c.Image)),
+	)
 	eps := make([]string, len(g.addrs))
 	for i, a := range g.addrs {
 		eps[i] = endpoint(a, g.key.port)
 	}
-	resource := fmt.Sprintf("container %s %s->%d/%s", label, strings.Join(eps, ","), g.containerPort, g.key.proto)
-	published := fmt.Sprintf("Container %s (image %s) publishes %s %s.", label, c.Image, g.key, scopeText(g.addrs))
+	loc := location(g.addrs)
+	published := fmt.Sprintf("Container %s (image %s) publishes %s on %s.", label, c.Image, g.key, loc)
 	bindLocal := fmt.Sprintf("If it only needs local access, publish it on localhost instead (-p 127.0.0.1:%d:%d, or \"127.0.0.1:%d:%d\" in compose) and put a reverse proxy in front.",
 		g.key.port, g.containerPort, g.key.port, g.containerPort)
 
-	f := report.Finding{Module: name, Rule: RuleDockerPublished, Resource: resource}
+	f := report.Finding{
+		Module:      name,
+		Rule:        RuleDockerPublished,
+		Severity:    svc.severity,
+		Resource:    fmt.Sprintf("container %s %s->%d/%s", label, strings.Join(eps, ","), g.containerPort, g.key.proto),
+		Title:       fmt.Sprintf("Container %s publishes %s (%s) on %s", label, g.key, svc.name, loc),
+		Detail:      joinSentences(published, svc.risk),
+		Remediation: bindLocal,
+		Summary:     summary(g.key, svc, "container "+label, loc),
+	}
 	switch verdict {
 	case firewall.VerdictDenied:
 		f.Rule = RuleDockerIgnoresUFW
-		f.Severity = report.SeverityHigh
-		f.Title = fmt.Sprintf("Docker exposes %s although UFW does not allow it", g.key)
-		f.Detail = published + " UFW is active and does not allow this port, but Docker publishes ports with its own iptables rules " +
-			"(NAT to the DOCKER chain, then FORWARD), which are evaluated before UFW's INPUT rules. " +
-			"The port is therefore reachable from the internet even though `ufw status` suggests otherwise."
+		f.Severity = max(svc.severity, report.SeverityHigh)
+		f.Title = fmt.Sprintf("Docker exposes %s (%s) although UFW does not allow it", g.key, svc.name)
+		f.Detail = joinSentences(published, svc.risk,
+			"UFW is active and does not allow this port, but Docker publishes ports with its own iptables rules "+
+				"(NAT to the DOCKER chain, then FORWARD), which are evaluated before UFW's INPUT rules. "+
+				"The port is therefore reachable from the internet even though `ufw status` suggests otherwise.")
 		f.Remediation = bindLocal + " To keep it public but filtered, add rules to the DOCKER-USER iptables chain " +
 			"(for example with the ufw-docker approach); allowing or denying the port in UFW alone has no effect."
+		f.Summary.FixTopic, f.Summary.Fix = catDockerUFW.topic, catDockerUFW.fix
 	case firewall.VerdictAllowed:
-		f.Severity = report.SeverityLow
-		f.Title = fmt.Sprintf("Container %s publishes %s %s (allowed by UFW)", label, g.key, scopeText(g.addrs))
-		f.Detail = published + " UFW allows this port, so the exposure looks intentional. Note that Docker bypasses UFW, so later UFW changes will not restrict it."
-		f.Remediation = bindLocal
-	case firewall.VerdictUnknown:
-		f.Severity = report.SeverityMedium
-		f.Title = fmt.Sprintf("Container %s publishes %s %s", label, g.key, scopeText(g.addrs))
-		f.Detail = published + " UFW is active but its rules could not be read (run as root), so a UFW bypass cannot be ruled out."
-		f.Remediation = bindLocal
-	default:
-		f.Severity = report.SeverityMedium
-		f.Title = fmt.Sprintf("Container %s publishes %s %s", label, g.key, scopeText(g.addrs))
-		f.Detail = published + " No active UFW firewall was found, so it is reachable from any network this host is on."
-		f.Remediation = bindLocal + " Otherwise restrict access in the DOCKER-USER iptables chain."
+		if !known {
+			f.Severity = report.SeverityLow
+		}
+		f.Title += " (allowed by UFW)"
+		f.Detail = joinSentences(f.Detail, "UFW allows this port, so the exposure looks intentional. Docker bypasses UFW, so later UFW changes will not restrict it.")
+	case firewall.VerdictInactive:
+		f.Remediation += " Otherwise restrict access in the DOCKER-USER iptables chain."
 	}
 	return f
 }
@@ -176,52 +220,133 @@ func shortID(id string) string {
 	return id
 }
 
+func validPort(p int32) bool { return p > 0 && p <= 65535 }
+
+// port16 converts a Kubernetes port number, rejecting out-of-range values
+// from untrusted API data.
+func port16(p int32) uint16 {
+	if p <= 0 || p > 65535 {
+		return 0
+	}
+	return uint16(p)
+}
+
+// isIngressController recognises the usual k3s/ingress-nginx controllers,
+// whose 80/443 exposure is the whole point of the cluster.
+func isIngressController(s discovery.Service) (string, bool) {
+	if s.Type != "LoadBalancer" {
+		return "", false
+	}
+	ns := strings.ToLower(s.Namespace)
+	if ns != "kube-system" && ns != "traefik" && !strings.Contains(ns, "ingress") {
+		return "", false
+	}
+	n := strings.ToLower(s.Name)
+	for _, c := range []string{"traefik", "ingress-nginx"} {
+		if strings.Contains(n, c) {
+			return c, true
+		}
+	}
+	return "", false
+}
+
 func serviceFindings(services []discovery.Service, claimed map[portKey]bool) []report.Finding {
 	var out []report.Finding
 	for _, s := range services {
 		if s.Type != "NodePort" && s.Type != "LoadBalancer" {
 			continue
 		}
-		var nodePorts, lbPorts []string
+		ref := s.Namespace + "/" + s.Name
+
+		var extra []string
 		for _, p := range s.Ports {
-			proto := cmp.Or(p.Protocol, "tcp")
-			if p.NodePort > 0 && p.NodePort <= 65535 {
-				k := portKey{proto: proto, port: uint16(p.NodePort)}
-				claimed[k] = true
-				nodePorts = append(nodePorts, k.String())
+			if s.Type == "LoadBalancer" && validPort(p.NodePort) {
+				extra = append(extra, fmt.Sprintf("NodePort %d/%s", p.NodePort, cmp.Or(p.Protocol, "tcp")))
 			}
-			if s.Type == "LoadBalancer" && p.Port > 0 && p.Port <= 65535 {
-				k := portKey{proto: proto, port: uint16(p.Port)}
-				claimed[k] = true
-				lbPorts = append(lbPorts, k.String())
+		}
+		lbNote := ""
+		if len(extra) > 0 {
+			verb := " is"
+			if len(extra) > 1 {
+				verb = " are"
 			}
+			lbNote = strings.Join(extra, ", ") + verb + " allocated on every node as well."
+		}
+		healthNote := ""
+		if validPort(s.HealthCheckNodePort) {
+			hk := portKey{proto: "tcp", port: port16(s.HealthCheckNodePort)}
+			claimed[hk] = true
+			healthNote = fmt.Sprintf("The health check NodePort %s (spec.healthCheckNodePort) is open on every node too; it only reports whether the service has local endpoints.", hk)
 		}
 
-		ref := s.Namespace + "/" + s.Name
-		f := report.Finding{
-			Module:   name,
-			Severity: report.SeverityMedium,
-			Resource: "k8s service " + ref,
-		}
-		if s.Type == "NodePort" {
-			f.Rule = RuleK8sNodePort
-			f.Title = fmt.Sprintf("Service %s is exposed on every node via NodePort %s", ref, strings.Join(nodePorts, ", "))
-			f.Detail = "NodePort services accept traffic on these ports on all node addresses, including public ones."
-			f.Remediation = "Use a ClusterIP service behind an Ingress, or make sure the node firewall only allows trusted sources to the NodePort range (30000-32767)."
-		} else {
-			f.Rule = RuleK8sLoadBalancer
-			f.Title = fmt.Sprintf("Service %s is exposed through a LoadBalancer on %s", ref, strings.Join(lbPorts, ", "))
-			f.Detail = "LoadBalancer services are published on external addresses"
-			if len(s.ExternalIPs) > 0 {
-				f.Detail += " (" + strings.Join(s.ExternalIPs, ", ") + ")"
+		controller, isController := isIngressController(s)
+		for _, p := range s.Ports {
+			proto := cmp.Or(p.Protocol, "tcp")
+			if validPort(p.NodePort) {
+				claimed[portKey{proto: proto, port: port16(p.NodePort)}] = true
 			}
-			f.Detail += "; on k3s the built-in ServiceLB binds them on every node."
-			if len(nodePorts) > 0 {
-				f.Detail += " NodePorts " + strings.Join(nodePorts, ", ") + " are allocated as well."
+			if s.Type == "LoadBalancer" && validPort(p.Port) {
+				claimed[portKey{proto: proto, port: port16(p.Port)}] = true
 			}
-			f.Remediation = "Expose HTTP services through an Ingress instead, restrict sources with spec.loadBalancerSourceRanges, or switch the service to ClusterIP if it does not need to be public."
+
+			svc, _ := classify(
+				byPort(proto, int64(p.Port)),
+				byPort(proto, int64(p.TargetPort)),
+				byName(proto, p.Name),
+				byName(proto, p.TargetPortName),
+			)
+			target := strconv.Itoa(int(p.TargetPort))
+			if p.TargetPort == 0 {
+				target = cmp.Or(p.TargetPortName, strconv.Itoa(int(p.Port)))
+			}
+
+			var f report.Finding
+			switch {
+			case s.Type == "NodePort":
+				if !validPort(p.NodePort) {
+					continue
+				}
+				key := portKey{proto: proto, port: port16(p.NodePort)}
+				f = report.Finding{
+					Rule:     RuleK8sNodePort,
+					Severity: svc.severity,
+					Resource: fmt.Sprintf("k8s service %s %s->%s", ref, key, target),
+					Title:    fmt.Sprintf("%s is exposed on every node via NodePort %s (%s)", svc.name, key, ref),
+					Detail: joinSentences(svc.risk,
+						"NodePort services accept traffic on this port on all node addresses, including public ones.", healthNote),
+					Remediation: "Use a ClusterIP service (reach it through an Ingress or kubectl port-forward), or allow only trusted sources to the NodePort range 30000-32767 in the node or provider firewall.",
+					Summary:     summary(key, svc, "NodePort", ref),
+				}
+			case validPort(p.Port):
+				key := portKey{proto: proto, port: port16(p.Port)}
+				where := "LoadBalancer services are published on external addresses"
+				if len(s.ExternalIPs) > 0 {
+					where += " (" + strings.Join(s.ExternalIPs, ", ") + ")"
+				}
+				where += "; on k3s the built-in ServiceLB binds them on every node."
+				f = report.Finding{
+					Rule:        RuleK8sLoadBalancer,
+					Severity:    svc.severity,
+					Resource:    fmt.Sprintf("k8s service %s %s->%s", ref, key, target),
+					Title:       fmt.Sprintf("%s is exposed through LoadBalancer %s (%s)", svc.name, key, ref),
+					Detail:      joinSentences(svc.risk, where, lbNote, healthNote),
+					Remediation: "Restrict sources with spec.loadBalancerSourceRanges, serve HTTP through the ingress controller, or switch the service to ClusterIP if it does not need to be public.",
+					Summary:     summary(key, svc, "LoadBalancer", ref),
+				}
+				if isController && (key.port == 80 || key.port == 443) && proto == "tcp" {
+					f.Severity = report.SeverityInfo
+					f.Title = fmt.Sprintf("Ingress controller %s serves %s (%s)", controller, key, ref)
+					f.Detail = joinSentences("This is the cluster's ingress controller; exposing HTTP and HTTPS is expected.", lbNote, healthNote)
+					f.Remediation = "Keep the controller updated, redirect HTTP to HTTPS and serve TLS for every Ingress."
+					f.Summary.Name = controller
+					f.Summary.FixTopic, f.Summary.Fix = catIngressCtl.topic, catIngressCtl.fix
+				}
+			default:
+				continue
+			}
+			f.Module = name
+			out = append(out, f)
 		}
-		out = append(out, f)
 	}
 	return out
 }
@@ -230,18 +355,22 @@ func ingressFindings(ingresses []discovery.Ingress) []report.Finding {
 	var out []report.Finding
 	for _, in := range ingresses {
 		ref := in.Namespace + "/" + in.Name
+		hosts := strings.Join(in.Hosts, ", ")
 		f := report.Finding{
 			Module:   name,
 			Rule:     RuleK8sIngress,
 			Severity: report.SeverityInfo,
 			Resource: "k8s ingress " + ref,
-			Title:    fmt.Sprintf("Ingress %s routes external traffic for %s", ref, strings.Join(in.Hosts, ", ")),
+			Title:    fmt.Sprintf("Ingress %s routes external traffic for %s", ref, hosts),
 			Detail:   "These hosts are served publicly by the ingress controller.",
+			Summary:  report.Summary{Key: "443/tcp", Name: "ingress", Source: hosts, Location: ref},
 		}
 		if !in.TLS {
 			f.Severity = report.SeverityLow
 			f.Detail += " No TLS section is configured, so traffic may be served over plain HTTP."
 			f.Remediation = "Add a tls section (for example with cert-manager) and redirect HTTP to HTTPS."
+			f.Summary.Key = "80/tcp"
+			f.Summary.FixTopic, f.Summary.Fix = catIngress.topic, catIngress.fix
 		}
 		out = append(out, f)
 	}
@@ -254,12 +383,12 @@ type hostPort struct {
 	processes []string
 }
 
-func listenerFindings(listeners []listener, fw *firewall.UFW, claimed map[portKey]bool) []report.Finding {
+func listenerFindings(listeners []listener, fw *firewall.UFW, isRoot bool, claimed map[portKey]bool) []report.Finding {
 	var groups []*hostPort
 	index := map[portKey]*hostPort{}
 	for _, l := range listeners {
 		key := portKey{proto: l.Proto, port: l.Port}
-		if !exposed(l.Addr) || claimed[key] {
+		if !exposed(l.Addr) || claimed[key] || ignoredPorts[key] {
 			continue
 		}
 		g, ok := index[key]
@@ -278,58 +407,61 @@ func listenerFindings(listeners []listener, fw *firewall.UFW, claimed map[portKe
 
 	out := make([]report.Finding, 0, len(groups))
 	for _, g := range groups {
-		out = append(out, listenerFinding(g, fw.Check(g.key.proto, g.key.port)))
+		out = append(out, listenerFinding(g, fw.Check(g.key.proto, g.key.port), isRoot))
 	}
 	return out
 }
 
-func listenerFinding(g *hostPort, verdict firewall.Verdict) report.Finding {
-	who := "A process"
-	procs := ""
-	if len(g.processes) > 0 {
-		who = strings.Join(g.processes, ", ")
-		procs = " (" + who + ")"
+func listenerFinding(g *hostPort, verdict firewall.Verdict, isRoot bool) report.Finding {
+	candidates := []func() (knownService, bool){byPort(g.key.proto, int64(g.key.port))}
+	for _, p := range g.processes {
+		candidates = append(candidates, byName(g.key.proto, p))
+	}
+	svc, known := classify(candidates...)
+
+	source, procs, kernelNote := sourceUnknown, "", ""
+	switch {
+	case len(g.processes) > 0:
+		source = strings.Join(g.processes, ", ")
+		procs = " (" + source + ")"
+	case isRoot:
+		// As root every process's sockets are visible, so a socket nobody
+		// holds belongs to the kernel (VXLAN, WireGuard, ...).
+		source = sourceKernel
+		kernelNote = cmp.Or(svc.kernel, "No process holds this socket, so it belongs to the kernel (for example a tunnel endpoint).")
 	}
 	eps := make([]string, len(g.addrs))
 	for i, a := range g.addrs {
 		eps[i] = endpoint(a, g.key.port)
 	}
+	loc := location(g.addrs)
 
 	f := report.Finding{
 		Module:   name,
 		Rule:     RuleHostListener,
+		Severity: svc.severity,
 		Resource: "host " + strings.Join(eps, ",") + procs,
-		Title:    fmt.Sprintf("%s listens on %s %s", who, g.key, scopeText(g.addrs)),
+		Title:    fmt.Sprintf("%s (%s) listens on %s on %s", svc.name, source, g.key, loc),
+		Detail:   joinSentences(svc.risk, kernelNote),
 		Remediation: fmt.Sprintf("If the service is only used locally, bind it to 127.0.0.1 or ::1. Otherwise allow only trusted sources, e.g. `ufw allow from <trusted-ip> to any port %d proto %s`.",
 			g.key.port, g.key.proto),
+		Summary: summary(g.key, svc, source, loc),
+	}
+	if svc.cat == catControl {
+		f.Remediation = fmt.Sprintf("Never make this port reachable from the internet. Allow it only from the cluster's private network, in the provider firewall or with UFW (e.g. `ufw allow from 10.0.0.0/8 to any port %d proto %s`).",
+			g.key.port, g.key.proto)
 	}
 	switch verdict {
 	case firewall.VerdictDenied:
 		f.Severity = report.SeverityInfo
 		f.Title += " (blocked by UFW)"
-		f.Detail = "UFW does not allow this port, so it should not be reachable from outside. Binding it to localhost removes the dependency on the firewall."
+		f.Detail = joinSentences(f.Detail, "UFW does not allow this port, so it should not be reachable from outside. Binding it to localhost removes the dependency on the firewall.")
 	case firewall.VerdictAllowed:
-		f.Severity = report.SeverityLow
+		if !known {
+			f.Severity = report.SeverityLow
+		}
 		f.Title += " (allowed by UFW)"
-		f.Detail = "UFW allows this port from any source, so the exposure looks intentional. Make sure the service is hardened and up to date."
-	case firewall.VerdictUnknown:
-		f.Severity = report.SeverityMedium
-		f.Detail = "UFW is active but its rules could not be read (run as root), so it is unknown whether this port is filtered."
-	default:
-		f.Severity = report.SeverityMedium
-		f.Detail = "No active UFW firewall was found, so this port is reachable from any network the host is on."
+		f.Detail = joinSentences(f.Detail, "UFW allows this port from any source, so the exposure looks intentional. Make sure the service is hardened and up to date.")
 	}
 	return f
-}
-
-func ufwUnreadableFinding() report.Finding {
-	return report.Finding{
-		Module:      name,
-		Rule:        RuleUFWRulesUnreadable,
-		Severity:    report.SeverityInfo,
-		Title:       "UFW is active but its rules could not be read",
-		Resource:    "host /etc/ufw",
-		Detail:      "Without the rules kusabi cannot tell which ports UFW allows, so Docker UFW-bypass detection is disabled.",
-		Remediation: "Run kusabi as root (sudo kusabi ports).",
-	}
 }

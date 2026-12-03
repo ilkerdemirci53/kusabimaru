@@ -147,6 +147,8 @@ func (k *kubeClient) Services(ctx context.Context) ([]Service, error) {
 				Name:        s.Name,
 				Type:        string(s.Spec.Type),
 				ExternalIPs: append([]string(nil), s.Spec.ExternalIPs...),
+
+				HealthCheckNodePort: s.Spec.HealthCheckNodePort,
 			}
 			for _, p := range s.Spec.Ports {
 				svc.Ports = append(svc.Ports, ServicePort{
@@ -154,6 +156,9 @@ func (k *kubeClient) Services(ctx context.Context) ([]Service, error) {
 					Protocol: strings.ToLower(string(p.Protocol)),
 					Port:     p.Port,
 					NodePort: p.NodePort,
+
+					TargetPort:     p.TargetPort.IntVal,
+					TargetPortName: p.TargetPort.StrVal,
 				})
 			}
 			for _, lb := range s.Status.LoadBalancer.Ingress {

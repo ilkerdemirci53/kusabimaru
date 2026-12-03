@@ -12,8 +12,9 @@ type stub string
 
 func (s stub) Name() string        { return string(s) }
 func (s stub) Description() string { return "stub" }
-func (s stub) Run(context.Context, *discovery.Env) ([]report.Finding, error) {
-	return nil, nil
+func (s stub) Ready() bool         { return true }
+func (s stub) Run(context.Context, *discovery.Env) (Result, error) {
+	return Result{}, nil
 }
 
 func TestNewRegistry(t *testing.T) {

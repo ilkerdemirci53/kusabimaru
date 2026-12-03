@@ -10,7 +10,7 @@ import (
 
 	"github.com/ilkerdemirci53/kusabimaru/internal/discovery"
 	"github.com/ilkerdemirci53/kusabimaru/internal/firewall"
-	"github.com/ilkerdemirci53/kusabimaru/internal/report"
+	"github.com/ilkerdemirci53/kusabimaru/internal/module"
 )
 
 const name = "ports"
@@ -29,10 +29,13 @@ func (*Module) Description() string {
 	return "Find publicly exposed ports on the host, containers and Kubernetes services, and catch Docker bypassing UFW"
 }
 
+// Ready implements module.Module.
+func (*Module) Ready() bool { return true }
+
 // Run implements module.Module. Each source is inspected independently: a
 // failing source is reported in the returned error while findings from the
 // others are still returned.
-func (*Module) Run(ctx context.Context, env *discovery.Env) ([]report.Finding, error) {
+func (*Module) Run(ctx context.Context, env *discovery.Env) (module.Result, error) {
 	var errs []error
 
 	fw, err := firewall.LoadUFW(env.FS)
@@ -74,12 +77,13 @@ func (*Module) Run(ctx context.Context, env *discovery.Env) ([]report.Finding, e
 		}
 	}
 
-	findings := analyze(input{
+	findings, notes := analyze(input{
 		firewall:   fw,
+		isRoot:     env.IsRoot,
 		listeners:  listeners,
 		containers: containers,
 		services:   services,
 		ingresses:  ingresses,
 	})
-	return findings, errors.Join(errs...)
+	return module.Result{Findings: findings, Notes: notes, OK: okMessage}, errors.Join(errs...)
 }

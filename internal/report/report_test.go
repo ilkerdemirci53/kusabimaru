@@ -81,52 +81,31 @@ func TestSanitize(t *testing.T) {
 	}
 }
 
+func sampleReport() Report {
+	return Report{Command: "test", Host: "vps1", Sections: []Section{{Module: "ports", Findings: sampleFindings()}}}
+}
+
 func TestRenderNeverEmitsControlCharacters(t *testing.T) {
 	for _, format := range Formats {
 		t.Run(string(format), func(t *testing.T) {
 			var buf bytes.Buffer
-			if err := Render(&buf, format, sampleFindings(), Options{ToolVersion: "test"}); err != nil {
+			r := sampleReport()
+			r.Notes = []string{"note \x1b]8;;evil\x07"}
+			r.Sections[0].Findings[0].Summary = Summary{Key: "22/tcp", Name: "SSH\x1b[2J", Source: "sshd\r", Location: "all" + string(rune(0x202e)) + "interfaces"}
+			if err := Render(&buf, format, r, Options{ToolVersion: "test", ShowAll: true, Details: true}); err != nil {
 				t.Fatal(err)
 			}
 			out := buf.String()
-			if strings.ContainsRune(out, '\x1b') || strings.Contains(out, `\u001b`) {
-				t.Fatalf("%s output contains an escape sequence:\n%s", format, out)
+			if strings.ContainsRune(out, '\x1b') || strings.Contains(out, `\u001b`) || strings.ContainsRune(out, rune(0x202e)) || strings.ContainsRune(out, '\r') {
+				t.Fatalf("%s output contains a control character:\n%q", format, out)
 			}
 		})
 	}
 }
 
-func TestRenderTableColor(t *testing.T) {
-	var plain, color bytes.Buffer
-	if err := Render(&plain, FormatTable, sampleFindings(), Options{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := Render(&color, FormatTable, sampleFindings(), Options{Color: true}); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(color.String(), "\x1b[31mHIGH") {
-		t.Fatal("expected colored severity")
-	}
-	for _, want := range []string{"SEVERITY", "HIGH", "3 findings: 1 high, 1 medium, 1 info", "fix: bind to localhost"} {
-		if !strings.Contains(plain.String(), want) {
-			t.Errorf("table output missing %q:\n%s", want, plain.String())
-		}
-	}
-}
-
-func TestRenderTableEmpty(t *testing.T) {
-	var buf bytes.Buffer
-	if err := Render(&buf, FormatTable, nil, Options{}); err != nil {
-		t.Fatal(err)
-	}
-	if buf.String() != "No findings.\n" {
-		t.Fatalf("got %q", buf.String())
-	}
-}
-
 func TestRenderJSON(t *testing.T) {
 	var buf bytes.Buffer
-	if err := Render(&buf, FormatJSON, nil, Options{ToolVersion: "1.2.3"}); err != nil {
+	if err := Render(&buf, FormatJSON, Report{}, Options{ToolVersion: "1.2.3"}); err != nil {
 		t.Fatal(err)
 	}
 	var got struct {
@@ -142,20 +121,26 @@ func TestRenderJSON(t *testing.T) {
 	}
 
 	buf.Reset()
-	if err := Render(&buf, FormatJSON, sampleFindings(), Options{}); err != nil {
+	r := sampleReport()
+	r.Notes = []string{"terminal only"}
+	r.Sections[0].Findings[0].Summary = Summary{Key: "22/tcp", Fix: "terminal only"}
+	if err := Render(&buf, FormatJSON, r, Options{}); err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "terminal only") || strings.Contains(buf.String(), "Summary") {
+		t.Fatalf("summary or notes leaked into JSON: %s", buf.String())
 	}
 	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Findings) != 3 || got.Findings[1].Severity != SeverityHigh {
+	if len(got.Findings) != 3 || got.Findings[0].Severity != SeverityHigh {
 		t.Fatalf("round trip failed: %+v", got.Findings)
 	}
 }
 
 func TestRenderSARIF(t *testing.T) {
 	var buf bytes.Buffer
-	if err := Render(&buf, FormatSARIF, sampleFindings(), Options{ToolVersion: "1.0.0"}); err != nil {
+	if err := Render(&buf, FormatSARIF, sampleReport(), Options{ToolVersion: "1.0.0"}); err != nil {
 		t.Fatal(err)
 	}
 	var log sarifLog
@@ -189,10 +174,11 @@ func TestRenderSARIF(t *testing.T) {
 
 func TestRenderRejectsInvalidInput(t *testing.T) {
 	var buf bytes.Buffer
-	if err := Render(&buf, Format("xml"), nil, Options{}); err == nil {
+	if err := Render(&buf, Format("xml"), Report{}, Options{}); err == nil {
 		t.Error("expected error for unknown format")
 	}
-	if err := Render(&buf, FormatTable, []Finding{{Severity: Severity(42)}}, Options{}); err == nil {
+	bad := Report{Sections: []Section{{Findings: []Finding{{Severity: Severity(42)}}}}}
+	if err := Render(&buf, FormatTable, bad, Options{}); err == nil {
 		t.Error("expected error for invalid severity")
 	}
 	if _, err := ParseFormat("yaml"); err == nil {

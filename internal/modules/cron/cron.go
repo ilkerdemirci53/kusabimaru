@@ -27,7 +27,10 @@ func (*Module) Description() string {
 	return "Watch crontabs, systemd timers, container crons and CronJobs (not implemented yet)"
 }
 
+// Ready implements module.Module: not implemented yet, so kusabi scan skips it.
+func (*Module) Ready() bool { return false }
+
 // Run implements module.Module.
-func (*Module) Run(context.Context, *discovery.Env) ([]report.Finding, error) {
-	return []report.Finding{module.NotImplemented(name)}, nil
+func (*Module) Run(context.Context, *discovery.Env) (module.Result, error) {
+	return module.Result{Findings: []report.Finding{module.NotImplemented(name)}}, nil
 }

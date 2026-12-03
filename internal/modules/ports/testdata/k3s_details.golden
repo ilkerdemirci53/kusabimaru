@@ -1,0 +1,74 @@
+kusabi ports · k3s-node-1
+
+CRITICAL (2)
+  8472/udp    flannel VXLAN    kernel socket   all interfaces
+      flannel VXLAN (kernel socket) listens on 8472/udp on all interfaces
+      VXLAN is unauthenticated: anyone who can reach it can inject packets into the pod network. No
+      process holds this socket: it is the kernel's VXLAN tunnel endpoint used by flannel (k3s pod
+      network).
+      Fix: Never make this port reachable from the internet. Allow it only from the cluster's
+      private network, in the provider firewall or with UFW (e.g. `ufw allow from 10.0.0.0/8 to any
+      port 8472 proto udp`).
+      ports/host-listener · host 0.0.0.0:8472
+  10250/tcp   kubelet          k3s-server      all interfaces
+      kubelet (k3s-server) listens on 10250/tcp on all interfaces
+      The kubelet API can run commands in every pod on this node.
+      Fix: Never make this port reachable from the internet. Allow it only from the cluster's
+      private network, in the provider firewall or with UFW (e.g. `ufw allow from 10.0.0.0/8 to any
+      port 10250 proto tcp`).
+      ports/host-listener · host [::]:10250 (k3s-server)
+
+HIGH (3)
+  9200/tcp    Elasticsearch    LoadBalancer    elastic/elasticsearch
+      Elasticsearch is exposed through LoadBalancer 9200/tcp (elastic/elasticsearch)
+      The Elasticsearch HTTP API can read and delete every index; misconfigured clusters have no
+      authentication. LoadBalancer services are published on external addresses (203.0.113.10); on
+      k3s the built-in ServiceLB binds them on every node. NodePort 31920/tcp is allocated on every
+      node as well. The health check NodePort 30774/tcp (spec.healthCheckNodePort) is open on every
+      node too; it only reports whether the service has local endpoints.
+      Fix: Restrict sources with spec.loadBalancerSourceRanges, serve HTTP through the ingress
+      controller, or switch the service to ClusterIP if it does not need to be public.
+      ports/k8s-loadbalancer · k8s service elastic/elasticsearch 9200/tcp->9200
+  30432/tcp   PostgreSQL       NodePort        perapole-dev/postgres-nodeport
+      PostgreSQL is exposed on every node via NodePort 30432/tcp (perapole-dev/postgres-nodeport)
+      An exposed PostgreSQL server invites password brute force and attacks on unpatched versions.
+      NodePort services accept traffic on this port on all node addresses, including public ones.
+      Fix: Use a ClusterIP service (reach it through an Ingress or kubectl port-forward), or allow
+      only trusted sources to the NodePort range 30000-32767 in the node or provider firewall.
+      ports/k8s-nodeport · k8s service perapole-dev/postgres-nodeport 30432/tcp->5432
+  30379/tcp   Redis            NodePort        perapole-dev/redis-nodeport
+      Redis is exposed on every node via NodePort 30379/tcp (perapole-dev/redis-nodeport)
+      Redis has no authentication by default; exposed instances are routinely wiped, ransomed or
+      used for remote code execution. NodePort services accept traffic on this port on all node
+      addresses, including public ones.
+      ports/k8s-nodeport · k8s service perapole-dev/redis-nodeport 30379/tcp->6379
+
+MEDIUM (1)
+  6443/tcp    Kubernetes API   k3s-server      all interfaces
+      Kubernetes API (k3s-server) listens on 6443/tcp on all interfaces
+      The Kubernetes API requires authentication, but exposing it invites brute force and attacks on
+      API server vulnerabilities.
+      Fix: If the service is only used locally, bind it to 127.0.0.1 or ::1. Otherwise allow only
+      trusted sources, e.g. `ufw allow from <trusted-ip> to any port 6443 proto tcp`.
+      ports/host-listener · host [::]:6443 (k3s-server)
+
+LOW (1)
+  22/tcp      SSH              sshd            all interfaces
+      SSH (sshd) listens on 22/tcp on all interfaces
+      SSH is usually meant to be reachable, but it attracts constant brute-force attempts.
+      Fix: If the service is only used locally, bind it to 127.0.0.1 or ::1. Otherwise allow only
+      trusted sources, e.g. `ufw allow from <trusted-ip> to any port 22 proto tcp`.
+      ports/host-listener · host 0.0.0.0:22,[::]:22 (sshd)
+
++ 4 info (ingress, traefik) · use --all to show
+
+! No host firewall (UFW) found. Provider firewalls such as Hetzner Cloud Firewall may still block
+  these; kusabi can't see them.
+
+How to fix
+  Control-plane & overlay ports   Never expose publicly; restrict to the private network
+  Databases, caches & registries  Keep internal (localhost / ClusterIP), or allow only trusted IPs
+  Kubernetes API                  Allow only trusted IPs (admins, CI)
+  SSH                             Key-only auth; allow only trusted IPs where possible
+
+11 findings

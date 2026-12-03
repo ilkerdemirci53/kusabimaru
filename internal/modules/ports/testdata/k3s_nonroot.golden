@@ -1,0 +1,31 @@
+kusabi ports · k3s-node-1
+
+! Not running as root: process names and UFW rules may be missing. Use sudo for a full report.
+
+CRITICAL (2)
+  8472/udp    flannel VXLAN    kernel socket   all interfaces
+  10250/tcp   kubelet          k3s-server      all interfaces
+
+HIGH (3)
+  9200/tcp    Elasticsearch    LoadBalancer    elastic/elasticsearch
+  30432/tcp   PostgreSQL       NodePort        perapole-dev/postgres-nodeport
+  30379/tcp   Redis            NodePort        perapole-dev/redis-nodeport
+
+MEDIUM (1)
+  6443/tcp    Kubernetes API   k3s-server      all interfaces
+
+LOW (1)
+  22/tcp      SSH              sshd            all interfaces
+
++ 4 info (ingress, traefik) · use --all to show
+
+! No host firewall (UFW) found. Provider firewalls such as Hetzner Cloud Firewall may still block
+  these; kusabi can't see them.
+
+How to fix
+  Control-plane & overlay ports   Never expose publicly; restrict to the private network
+  Databases, caches & registries  Keep internal (localhost / ClusterIP), or allow only trusted IPs
+  Kubernetes API                  Allow only trusted IPs (admins, CI)
+  SSH                             Key-only auth; allow only trusted IPs where possible
+
+11 findings · run with --details for full explanations

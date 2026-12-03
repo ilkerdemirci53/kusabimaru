@@ -29,30 +29,71 @@ func ParseFormat(name string) (Format, error) {
 	return "", fmt.Errorf("unknown output format %q (want table, json or sarif)", name)
 }
 
+// Report is the result of one command: one section per module.
+type Report struct {
+	// Command and Host form the title line, e.g. "kusabi ports · vps1".
+	Command string
+	Host    string
+	// ShowSections prints a header per section (used by kusabi scan).
+	ShowSections bool
+	Sections     []Section
+	// Notes apply to the whole run, e.g. missing privileges. Shown once.
+	Notes []string
+}
+
+// Section holds one module's results.
+type Section struct {
+	Module   string
+	Findings []Finding
+	// Notes apply to many findings of the module, e.g. "no host firewall".
+	Notes []string
+	// OK is shown when there are no findings, e.g. "No exposed ports found".
+	OK string
+}
+
+// Findings returns the findings of every section, sorted.
+func (r Report) Findings() []Finding {
+	out := []Finding{}
+	for _, s := range r.Sections {
+		out = append(out, s.Findings...)
+	}
+	Sort(out)
+	return out
+}
+
 // Options configures rendering.
 type Options struct {
 	// Color enables ANSI colors in table output.
 	Color bool
 	// ToolVersion is embedded in machine-readable output.
 	ToolVersion string
+	// Width is the terminal width; 0 means DefaultWidth.
+	Width int
+	// ShowAll includes info findings in table output.
+	ShowAll bool
+	// Details adds the full explanation of every finding to table output.
+	Details bool
 }
 
-// Render writes findings to w in the given format. Every text field is
-// sanitized first, whatever the format.
-func Render(w io.Writer, format Format, findings []Finding, opts Options) error {
-	for _, f := range findings {
-		if _, err := f.Severity.MarshalText(); err != nil {
-			return fmt.Errorf("finding %q: %w", Sanitize(f.Title), err)
+// Render writes the report to w in the given format. Every text field is
+// sanitized first, whatever the format. JSON and SARIF contain the findings
+// only.
+func Render(w io.Writer, format Format, r Report, opts Options) error {
+	for _, s := range r.Sections {
+		for _, f := range s.Findings {
+			if _, err := f.Severity.MarshalText(); err != nil {
+				return fmt.Errorf("finding %q: %w", Sanitize(f.Title), err)
+			}
 		}
 	}
-	clean := sanitizeAll(findings)
+	clean := sanitizeReport(r)
 	switch format {
 	case FormatTable:
-		return renderTable(w, clean, opts)
+		return renderTerminal(w, clean, opts)
 	case FormatJSON:
-		return renderJSON(w, clean, opts)
+		return renderJSON(w, clean.Findings(), opts)
 	case FormatSARIF:
-		return renderSARIF(w, clean, opts)
+		return renderSARIF(w, clean.Findings(), opts)
 	default:
 		return fmt.Errorf("unknown output format %q", format)
 	}

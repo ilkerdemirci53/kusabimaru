@@ -16,7 +16,20 @@ import (
 type Module interface {
 	Name() string
 	Description() string
-	Run(ctx context.Context, env *discovery.Env) ([]report.Finding, error)
+	// Ready is false for placeholders: kusabi scan skips them, while their
+	// own command still explains that they are not implemented.
+	Ready() bool
+	Run(ctx context.Context, env *discovery.Env) (Result, error)
+}
+
+// Result is what a module run produces.
+type Result struct {
+	Findings []report.Finding
+	// Notes apply to many findings at once (e.g. "no host firewall") and are
+	// printed once instead of in every finding.
+	Notes []string
+	// OK is printed when there are no findings, e.g. "No exposed ports found".
+	OK string
 }
 
 // validName keeps module names safe to use as CLI commands and in generated

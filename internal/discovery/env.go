@@ -78,6 +78,9 @@ type Service struct {
 	Ports []ServicePort
 	// ExternalIPs lists load balancer ingress addresses and spec.externalIPs.
 	ExternalIPs []string
+	// HealthCheckNodePort is spec.healthCheckNodePort (LoadBalancer services
+	// with externalTrafficPolicy Local), 0 if unset.
+	HealthCheckNodePort int32
 }
 
 // ServicePort is a single port of a Service.
@@ -86,6 +89,10 @@ type ServicePort struct {
 	Protocol string
 	Port     int32
 	NodePort int32
+	// TargetPort is the numeric spec.ports[].targetPort, 0 when it is a name
+	// (then TargetPortName is set).
+	TargetPort     int32
+	TargetPortName string
 }
 
 // Ingress is a Kubernetes Ingress.
@@ -145,7 +152,4 @@ func Discover(ctx context.Context, opts Options) (*Env, error) {
 	return env, nil
 }
 
-const nonRootWarning = "not running as root, results may be incomplete: " +
-	"process names of listening sockets, UFW rules (/etc/ufw/user*.rules), " +
-	"the Docker socket and root-only kubeconfigs (k3s, microk8s) may be unreadable. " +
-	"Run with sudo for a full report."
+const nonRootWarning = "Not running as root: process names and UFW rules may be missing. Use sudo for a full report."

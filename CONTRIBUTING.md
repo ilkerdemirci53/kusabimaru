@@ -6,25 +6,39 @@ Please read [CLAUDE.md](CLAUDE.md) for the project rules (security first, read-o
 ## Development
 
 ```bash
-make build   # static linux binary ./kusabi
-make test    # unit tests (no Docker or Kubernetes needed)
-make lint    # golangci-lint, including gosec
-make vuln    # govulncheck
+make build      # static linux binary ./kusabi
+make test       # unit tests (no Docker or Kubernetes needed)
+make lint       # golangci-lint, including gosec
+make vuln       # govulncheck
+sudo make install    # copy ./kusabi to /usr/local/bin/kusabi (mode 0755); PREFIX changes the target
+sudo make uninstall  # remove it again
 ```
+
+Terminal output is checked with golden files. After an intended change to the layout, run
+`go test ./internal/modules/ports -run TestGolden -update` and review the diff in `testdata/`.
 
 ## Adding a module
 
 1. Create a package under `internal/modules/<name>/` with a type that implements
-   `module.Module` (`Name`, `Description`, `Run`). The name must match `^[a-z][a-z0-9-]*$`;
-   it becomes the CLI subcommand.
+   `module.Module` (`Name`, `Description`, `Ready`, `Run`). The name must match
+   `^[a-z][a-z0-9-]*$`; it becomes the CLI subcommand. `Ready` returns false while the module
+   is a placeholder, so `kusabi scan` skips it.
 2. Register it with one line in `internal/modules/modules.go`. The `kusabi <name>`
    command is generated from the registry, and `kusabi scan` (used by the timer) runs it
    automatically.
 3. Read the outside world only through `discovery.Env`: `env.FS` for files (`/proc`, `/etc`),
    `env.Docker` and `env.Kubernetes` for daemons (nil when absent). Need something new?
    Add a small interface to `internal/discovery`, never call an SDK from a module.
-4. Return `report.Finding`s with a stable `Rule` such as `<name>/<check>`, a clear `Title`,
-   the `Detail` explaining why it matters and an actionable `Remediation`.
+4. Return a `module.Result`:
+   - `Findings`: each with a stable `Rule` such as `<name>/<check>`, a clear `Title`, the
+     `Detail` explaining why it matters and an actionable `Remediation`. Fill `Summary`
+     (`Key`, `Name`, `Source`, `Location`, `FixTopic`, `Fix`) for the one-line terminal view;
+     keep `Fix` short, it is shown once per topic under "How to fix".
+   - `Notes`: context that applies to many findings (for example "no host firewall"), printed
+     once instead of repeated in every `Detail`.
+   - `OK`: the line shown when there is nothing to report, e.g. "No exposed ports found".
+   Never style output yourself: the renderer in `internal/report` owns layout and colors
+   (`report.Style` is the single palette).
 5. Modules must not import each other. Shared code belongs in a common `internal/` package
    (for example `internal/firewall`, `internal/hostfs`).
 6. Write table-driven tests with fixtures (`testing/fstest.MapFS`) and fakes; tests must not

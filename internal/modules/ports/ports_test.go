@@ -37,10 +37,11 @@ func summarize(findings []report.Finding) []string {
 
 func TestRun(t *testing.T) {
 	tests := []struct {
-		name    string
-		env     func(t *testing.T) *discovery.Env
-		want    []string
-		wantErr error
+		name      string
+		env       func(t *testing.T) *discovery.Env
+		want      []string
+		wantNotes []string
+		wantErr   error
 	}{
 		{
 			name: "plain host without firewall, docker or kubernetes",
@@ -48,11 +49,11 @@ func TestRun(t *testing.T) {
 				return &discovery.Env{FS: fixtureFS(t)}
 			},
 			want: []string{
-				"medium ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
 				"medium ports/host-listener host 0.0.0.0:30064 (k3s-server)",
-				"medium ports/host-listener host 0.0.0.0:68 (dhclient)",
 				"medium ports/host-listener host 0.0.0.0:8080,[::]:8080 (docker-proxy)",
+				"low ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
 			},
+			wantNotes: []string{NoteNoFirewall},
 		},
 		{
 			name: "docker bypasses ufw and the docker-proxy listener is merged into the container finding",
@@ -66,7 +67,6 @@ func TestRun(t *testing.T) {
 				"high ports/docker-ufw-bypass container web 0.0.0.0:8080,[::]:8080->80/tcp",
 				"low ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
 				"info ports/host-listener host 0.0.0.0:30064 (k3s-server)",
-				"info ports/host-listener host 0.0.0.0:68 (dhclient)",
 			},
 		},
 		{
@@ -82,7 +82,6 @@ func TestRun(t *testing.T) {
 				"low ports/docker-published container web *:8080->80/tcp",
 				"low ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
 				"info ports/host-listener host 0.0.0.0:30064 (k3s-server)",
-				"info ports/host-listener host 0.0.0.0:68 (dhclient)",
 			},
 		},
 		{
@@ -95,13 +94,13 @@ func TestRun(t *testing.T) {
 			},
 			want: []string{
 				"medium ports/docker-published container web 0.0.0.0:8080->80/tcp",
-				"medium ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
 				"medium ports/host-listener host 0.0.0.0:30064 (k3s-server)",
-				"medium ports/host-listener host 0.0.0.0:68 (dhclient)",
+				"low ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
 			},
+			wantNotes: []string{NoteNoFirewall},
 		},
 		{
-			name: "ufw rules unreadable without root",
+			name: "ufw rules unreadable without root: the global root note covers it",
 			env: func(t *testing.T) *discovery.Env {
 				fsys := withUFW(fixtureFS(t), true, "DROP", allowSSH)
 				return &discovery.Env{
@@ -111,11 +110,22 @@ func TestRun(t *testing.T) {
 			},
 			want: []string{
 				"medium ports/docker-published container web 0.0.0.0:8080->80/tcp",
-				"medium ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
 				"medium ports/host-listener host 0.0.0.0:30064 (k3s-server)",
-				"medium ports/host-listener host 0.0.0.0:68 (dhclient)",
-				"info ports/ufw-rules-unreadable host /etc/ufw",
+				"low ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
 			},
+		},
+		{
+			name: "ufw rules unreadable as root",
+			env: func(_ *testing.T) *discovery.Env {
+				fsys := withUFW(fstest.MapFS{}, true, "DROP", allowSSH)
+				return &discovery.Env{
+					IsRoot: true,
+					FS:     denyFS{FS: fsys, denied: map[string]bool{"etc/ufw/user.rules": true}},
+					Docker: fakeDocker{containers: []discovery.Container{webContainer("0.0.0.0")}},
+				}
+			},
+			want:      []string{"medium ports/docker-published container web 0.0.0.0:8080->80/tcp"},
+			wantNotes: []string{NoteUFWUnread},
 		},
 		{
 			name: "localhost-only container ports are not reported",
@@ -144,14 +154,14 @@ func TestRun(t *testing.T) {
 				}}
 			},
 			want: []string{
-				"medium ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
-				"medium ports/host-listener host 0.0.0.0:68 (dhclient)",
 				"medium ports/host-listener host 0.0.0.0:8080,[::]:8080 (docker-proxy)",
-				"medium ports/k8s-nodeport k8s service default/api",
-				"medium ports/k8s-loadbalancer k8s service kube-system/traefik",
+				"medium ports/k8s-nodeport k8s service default/api 30064/tcp->80",
+				"low ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
 				"low ports/k8s-ingress k8s ingress default/legacy",
 				"info ports/k8s-ingress k8s ingress default/site",
+				"info ports/k8s-loadbalancer k8s service kube-system/traefik 443/tcp->443",
 			},
+			wantNotes: []string{NoteNoFirewall},
 		},
 		{
 			name: "a failing source still returns findings from the others",
@@ -159,27 +169,37 @@ func TestRun(t *testing.T) {
 				return &discovery.Env{FS: fixtureFS(t), Docker: fakeDocker{err: errDaemon}}
 			},
 			want: []string{
-				"medium ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
 				"medium ports/host-listener host 0.0.0.0:30064 (k3s-server)",
-				"medium ports/host-listener host 0.0.0.0:68 (dhclient)",
 				"medium ports/host-listener host 0.0.0.0:8080,[::]:8080 (docker-proxy)",
+				"low ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
 			},
-			wantErr: errDaemon,
+			wantNotes: []string{NoteNoFirewall},
+			wantErr:   errDaemon,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			findings, err := New().Run(t.Context(), tt.env(t))
+			res, err := New().Run(t.Context(), tt.env(t))
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
-			got := summarize(findings)
+			got := summarize(res.Findings)
 			if !slices.Equal(got, tt.want) {
 				t.Fatalf("findings:\n got %s\nwant %s", strings.Join(got, "\n     "), strings.Join(tt.want, "\n     "))
 			}
-			for _, f := range findings {
-				if f.Module != name || f.Title == "" || f.Detail == "" {
+			if !slices.Equal(res.Notes, tt.wantNotes) {
+				t.Fatalf("notes = %q, want %q", res.Notes, tt.wantNotes)
+			}
+			if res.OK != okMessage {
+				t.Fatalf("OK = %q", res.OK)
+			}
+			for _, f := range res.Findings {
+				s := f.Summary
+				if f.Module != name || f.Title == "" || f.Detail == "" || s.Key == "" || s.Name == "" || s.Source == "" || s.Location == "" {
 					t.Errorf("incomplete finding: %+v", f)
+				}
+				if f.Severity > report.SeverityInfo && s.Fix == "" {
+					t.Errorf("visible finding without a short fix: %+v", f)
 				}
 			}
 		})
@@ -191,7 +211,8 @@ func TestBypassFindingExplainsDockerChain(t *testing.T) {
 		FS:     withUFW(fstest.MapFS{}, true, "DROP", allowSSH),
 		Docker: fakeDocker{containers: []discovery.Container{webContainer("0.0.0.0")}},
 	}
-	findings, err := New().Run(t.Context(), env)
+	res, err := New().Run(t.Context(), env)
+	findings := res.Findings
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,14 +235,14 @@ func TestBypassFindingExplainsDockerChain(t *testing.T) {
 func TestRunRejectsCorruptUFWConfigGracefully(t *testing.T) {
 	fsys := withUFW(fstest.MapFS{}, true, "DROP", "### tuple ### allow tcp 99999 0.0.0.0/0 any 0.0.0.0/0 in\n")
 	env := &discovery.Env{FS: fsys, Docker: fakeDocker{containers: []discovery.Container{webContainer("0.0.0.0")}}}
-	findings, err := New().Run(t.Context(), env)
+	res, err := New().Run(t.Context(), env)
+	findings := res.Findings
 	if err == nil {
 		t.Fatal("expected an error for the corrupt rules file")
 	}
 	// Without trustworthy rules the verdict is unknown, never "blocked".
 	if got := summarize(findings); !slices.Equal(got, []string{
 		"medium ports/docker-published container web 0.0.0.0:8080->80/tcp",
-		"info ports/ufw-rules-unreadable host /etc/ufw",
 	}) {
 		t.Fatalf("findings: %v", got)
 	}

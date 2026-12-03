@@ -89,32 +89,17 @@ func startUpdateCheck(cmd *cobra.Command, cfg Config, flags *globalFlags) {
 // writeUpdateNotice prints to stderr only; every part except the validated
 // tags comes from fixed templates.
 func writeUpdateNotice(w io.Writer, r update.Result, color bool) {
-	p := painter(color)
+	st := report.NewStyle(color)
 	current, latest := report.Sanitize(r.Current), report.Sanitize(r.Latest)
 	_, _ = fmt.Fprintf(w, "\n%s %s %s %s\n   Update: %s\n   Release notes: %s\n",
-		p.paint(ansiYellow, "⚔  A new version of kusabi is available:"),
-		p.paint(ansiYellow, current), p.paint(ansiYellow, "→"), p.paint(ansiGreen, latest),
+		st.Highlight("⚔  A new version of kusabi is available:"),
+		st.Highlight(current), st.Highlight("→"), st.Good(latest),
 		update.InstallCommand, update.ReleaseNotesURL(latest))
 }
 
 func writeUpToDate(w io.Writer, r update.Result, color bool) {
 	_, _ = fmt.Fprintf(w, "%s (latest release: %s)\n",
-		painter(color).paint(ansiGreen, "✓ kusabi is up to date"), report.Sanitize(r.Latest))
-}
-
-const (
-	ansiReset  = "\x1b[0m"
-	ansiYellow = "\x1b[1;33m"
-	ansiGreen  = "\x1b[1;32m"
-)
-
-type painter bool
-
-func (p painter) paint(code, s string) string {
-	if !p {
-		return s
-	}
-	return code + s + ansiReset
+		report.NewStyle(color).Success("kusabi is up to date"), report.Sanitize(r.Latest))
 }
 
 func (cfg Config) isTerminal(w io.Writer) bool {

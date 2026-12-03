@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,9 +21,11 @@ const (
 	socketLinkStart = "socket:["
 )
 
-// processNames maps socket inodes to the name of a process holding them by
-// walking /proc/<pid>/fd. Without root only the caller's own processes are
-// visible; unreadable entries are skipped silently.
+// processNames maps socket inodes to the processes holding them by walking
+// /proc/<pid>/fd. A socket shared with PID 1 (systemd socket activation) is
+// attributed to the other holders; several remaining names are joined with
+// ", ". Without root only the caller's own processes are visible; unreadable
+// entries are skipped silently.
 func processNames(ctx context.Context, fsys fs.FS, wanted map[uint64]bool) map[uint64]string {
 	names := map[uint64]string{}
 	if len(wanted) == 0 {
@@ -33,12 +36,14 @@ func processNames(ctx context.Context, fsys fs.FS, wanted map[uint64]bool) map[u
 		return names
 	}
 
+	holders := map[uint64][]holder{}
 	seen, budget := 0, maxFDLookups
 	for _, e := range entries {
-		if ctx.Err() != nil || len(names) == len(wanted) || seen >= maxProcesses || budget <= 0 {
+		if ctx.Err() != nil || seen >= maxProcesses || budget <= 0 {
 			break
 		}
-		if _, err := strconv.ParseUint(e.Name(), 10, 32); err != nil || !e.IsDir() {
+		pid, err := strconv.ParseUint(e.Name(), 10, 32)
+		if err != nil || !e.IsDir() {
 			continue
 		}
 		seen++
@@ -49,12 +54,35 @@ func processNames(ctx context.Context, fsys fs.FS, wanted map[uint64]bool) map[u
 		}
 		comm := processComm(fsys, pidDir)
 		for _, ino := range inodes {
-			if _, done := names[ino]; !done {
-				names[ino] = comm
-			}
+			holders[ino] = append(holders[ino], holder{pid: pid, comm: comm})
+		}
+	}
+	for ino, hs := range holders {
+		if label := ownerLabel(hs); label != "" {
+			names[ino] = label
 		}
 	}
 	return names
+}
+
+type holder struct {
+	pid  uint64
+	comm string
+}
+
+func ownerLabel(hs []holder) string {
+	others := slices.DeleteFunc(slices.Clone(hs), func(h holder) bool { return h.pid == 1 })
+	if len(others) > 0 {
+		hs = others
+	}
+	var comms []string
+	for _, h := range hs {
+		if h.comm != "" && !slices.Contains(comms, h.comm) {
+			comms = append(comms, h.comm)
+		}
+	}
+	slices.Sort(comms)
+	return strings.Join(comms, ", ")
 }
 
 func socketInodes(fsys fs.FS, pidDir string, wanted map[uint64]bool, budget *int) []uint64 {

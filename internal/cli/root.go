@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -54,8 +55,9 @@ type Config struct {
 
 	// Updates is nil when update checks are impossible (no cache directory).
 	Updates *update.Checker
-	// IsTerminal overrides terminal detection in tests.
-	IsTerminal func(io.Writer) bool
+	// IsTerminal and TerminalWidth override terminal detection in tests.
+	IsTerminal    func(io.Writer) bool
+	TerminalWidth func(io.Writer) int
 }
 
 // ExitError makes a command exit with Code. Err, if set, is printed.
@@ -77,6 +79,8 @@ type globalFlags struct {
 	output       string
 	failOn       string
 	dockerSocket string
+	all          bool
+	details      bool
 }
 
 // NewRootCommand returns the kusabi root command.
@@ -102,6 +106,8 @@ func NewRootCommand(cfg Config) *cobra.Command {
 		"exit with code 1 if a finding has at least this severity: info, low, medium, high, critical or none")
 	pf.StringVar(&flags.dockerSocket, "docker-socket", "",
 		"Docker daemon unix socket (default "+discovery.DefaultDockerSocket+"; rootless Docker: /run/user/<uid>/docker.sock)")
+	pf.BoolVar(&flags.all, "all", false, "also show info findings in table output")
+	pf.BoolVarP(&flags.details, "details", "v", false, "show the full explanation of every finding in table output")
 
 	for _, m := range cfg.Registry.All() {
 		root.AddCommand(newModuleCommand(m, cfg, flags))
@@ -137,7 +143,8 @@ func Execute(ctx context.Context, root *cobra.Command, stderr io.Writer) int {
 }
 
 func printError(w io.Writer, err error) {
+	st := report.NewStyle(colorEnabled(w, os.Getenv, isTerminalWriter))
 	for _, line := range strings.Split(err.Error(), "\n") {
-		_, _ = fmt.Fprintln(w, "Error:", report.Sanitize(line))
+		_, _ = fmt.Fprintln(w, st.Bad("Error:"), report.Sanitize(line))
 	}
 }

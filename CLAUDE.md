@@ -43,7 +43,8 @@ internal/update/         release check (GitHub releases/latest, 24h cache, notic
 type Module interface {
     Name() string
     Description() string
-    Run(ctx context.Context, env *discovery.Env) ([]report.Finding, error)
+    Ready() bool // false for placeholders; kusabi scan skips them
+    Run(ctx context.Context, env *discovery.Env) (module.Result, error) // Findings, Notes, OK
 }
 ```
 
@@ -69,8 +70,9 @@ type Module interface {
 
 ## Output and errors
 
-- `Finding{Module, Severity(info|low|medium|high|critical), Title, Detail, Resource, Remediation}`
-- Global flags: `--output table|json|sarif` (default colored table, respects `NO_COLOR`), `--fail-on <severity>|none` (default `none`; CI and the timer pass `--fail-on high` explicitly), `--docker-socket <path>` (validated; for rootless Docker).
+- `Finding{Module, Rule, Severity(info|low|medium|high|critical), Title, Detail, Resource, Remediation, Summary}`; `Summary` (Key, Name, Source, Location, FixTopic, Fix) drives the one-line terminal view and is not in JSON/SARIF.
+- Terminal report (`internal/report/table.go`): grouped by severity, one row per finding, shared module `Notes` and run-level notes (warnings) printed once, short fixes once under "How to fix", info hidden unless `--all`, `--details`/`-v` for full text, fits the terminal width. The renderer stays generic: no module-specific logic. All colors come from `report.Style` (`internal/report/style.go`), used by every CLI message too; no color for NO_COLOR, TERM=dumb or non-TTY, same layout either way. Layout changes are checked with golden files (`-update` to regenerate).
+- Global flags: `--output table|json|sarif` (default colored table, respects `NO_COLOR`), `--fail-on <severity>|none` (default `none`; CI passes `--fail-on high` explicitly), `--docker-socket <path>` (validated; for rootless Docker), `--all`, `--details`/`-v`.
 - Exit codes: `0` no issues, `1` findings at/above `--fail-on`, `2` runtime error.
 
 ## Discovery
@@ -93,6 +95,7 @@ make test    # go test -race ./...
 make lint    # golangci-lint run
 make vuln    # govulncheck ./...
 make run     # go run ./cmd/kusabi
+make install # install ./kusabi to $(PREFIX)/bin (default /usr/local), mode 0755; make uninstall
 ```
 
 ## Definition of done

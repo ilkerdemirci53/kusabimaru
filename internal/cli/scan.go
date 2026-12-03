@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ilkerdemirci53/kusabimaru/internal/module"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify"
 	"github.com/ilkerdemirci53/kusabimaru/internal/report"
 )
@@ -20,7 +21,7 @@ func newScanCommand(cfg Config, flags *globalFlags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "scan",
 		Short: "Run every module and print one combined report",
-		Long: "Runs every registered module in turn and prints one combined report.\n" +
+		Long: "Runs every implemented module in turn and prints one combined report.\n" +
 			"A module that fails or reports findings does not stop the others.\n" +
 			"Exit code: 2 if any module failed, otherwise 1 if a finding reaches --fail-on, otherwise 0.",
 		Args: cobra.NoArgs,
@@ -33,7 +34,13 @@ func newScanCommand(cfg Config, flags *globalFlags) *cobra.Command {
 				}
 				opts = &notifyOptions{threshold: sev}
 			}
-			return runModules(cmd.Context(), cfg.Registry.All(), cfg, flags, opts)
+			var ready []module.Module
+			for _, m := range cfg.Registry.All() {
+				if m.Ready() {
+					ready = append(ready, m)
+				}
+			}
+			return runModules(cmd.Context(), "scan", ready, cfg, flags, opts)
 		},
 	}
 	cmd.Flags().BoolVar(&notifyEnabled, "notify", false,
@@ -59,6 +66,6 @@ func sendNotifications(ctx context.Context, cfg Config, findings []report.Findin
 		Hostname:  host,
 	})
 	for _, w := range warnings {
-		_, _ = fmt.Fprintln(cfg.Stderr, "Warning: notify:", report.Sanitize(w.Error()))
+		cfg.warn("notify: " + w.Error())
 	}
 }

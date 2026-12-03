@@ -40,6 +40,10 @@ func sanitizeFinding(f Finding) Finding {
 	f.Detail = Sanitize(f.Detail)
 	f.Resource = Sanitize(f.Resource)
 	f.Remediation = Sanitize(f.Remediation)
+	s := &f.Summary
+	for _, p := range []*string{&s.Key, &s.Name, &s.Source, &s.Location, &s.FixTopic, &s.Fix} {
+		*p = Sanitize(*p)
+	}
 	return f
 }
 
@@ -49,4 +53,26 @@ func sanitizeAll(findings []Finding) []Finding {
 		out[i] = sanitizeFinding(f)
 	}
 	return out
+}
+
+func sanitizeStrings(in []string) []string {
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = Sanitize(s)
+	}
+	return out
+}
+
+func sanitizeReport(r Report) Report {
+	r.Command, r.Host = Sanitize(r.Command), Sanitize(r.Host)
+	r.Notes = sanitizeStrings(r.Notes)
+	sections := make([]Section, len(r.Sections))
+	for i, s := range r.Sections {
+		s.Module, s.OK = Sanitize(s.Module), Sanitize(s.OK)
+		s.Notes = sanitizeStrings(s.Notes)
+		s.Findings = sanitizeAll(s.Findings)
+		sections[i] = s
+	}
+	r.Sections = sections
+	return r
 }

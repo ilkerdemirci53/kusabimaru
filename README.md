@@ -28,7 +28,9 @@ The script downloads the latest release for your architecture (amd64/arm64), ver
 
 ```bash
 kusabi scan               # run every module, one combined report
-kusabi ports              # human-readable table
+kusabi ports              # exposed ports, grouped by severity
+kusabi ports --all        # also show info findings (ingresses, the ingress controller, ...)
+kusabi ports --details    # full explanation of every finding (-v)
 kusabi eol --output json  # JSON output for pipelines
 kusabi ports -o sarif     # SARIF for code scanning tools
 kusabi install-timer      # preview the systemd timer that runs `kusabi scan` daily (dry run for now)
@@ -36,7 +38,7 @@ kusabi install-timer      # preview the systemd timer that runs `kusabi scan` da
 
 The checks are read-only: they never change your system. Only `kusabi notify` writes configuration, and only after saying what it will do (plus a small update-check cache, see below). Run it with `sudo` for a complete report; without root it warns and skips what it cannot read (process names, UFW rules, the Docker socket, k3s/microk8s kubeconfigs).
 
-By default kusabi exits `0` whenever it runs successfully. In CI or scripts add `--fail-on <severity>` (e.g. `--fail-on high`) to exit `1` when a finding is at or above that level; `2` always means a runtime error. Colors follow [`NO_COLOR`](https://no-color.org). For rootless Docker pass `--docker-socket /run/user/<uid>/docker.sock`.
+By default kusabi exits `0` whenever it runs successfully. In CI or scripts add `--fail-on <severity>` (e.g. `--fail-on high`) to exit `1` when a finding is at or above that level; `2` always means a runtime error. The terminal report fits your terminal width and is colored only on a terminal; colors follow [`NO_COLOR`](https://no-color.org) and `TERM=dumb`. JSON and SARIF contain the full findings. For rootless Docker pass `--docker-socket /run/user/<uid>/docker.sock`.
 
 The timer runs `kusabi scan --notify` once a day. Findings are delivered as deduplicated notifications (see below), so the unit only enters the `failed` state when the scan itself breaks (exit `2`), which is what `OnFailure=` or your monitoring should alert on. The unit keeps systemd hardening on but leaves exactly what the checks need: the Docker socket (`AF_UNIX`), the Kubernetes API and Slack (`AF_INET`/`AF_INET6`), read access to `/root/.kube/config` and `/etc/rancher/k3s/k3s.yaml`, and the capabilities to read other processes' `/proc/<pid>/fd`.
 
@@ -61,6 +63,19 @@ Telegram, Discord and others plug in the same way as Slack:
 2. Add one line to `internal/notify/providers/providers.go`. `kusabi notify <name>`, `--remove` and `status` are generated from it.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-notifier) for the rules.
+
+## Development
+
+```bash
+make build             # static linux binary ./kusabi
+make test              # unit and golden-file tests (no Docker or Kubernetes needed)
+make lint && make vuln # golangci-lint (incl. gosec) and govulncheck
+sudo make install      # install ./kusabi as /usr/local/bin/kusabi (mode 0755)
+make install PREFIX=~/.local   # or install somewhere else
+sudo make uninstall    # remove it
+```
+
+`make install` copies the binary built by `make build`, so the build never runs as root.
 
 ## Contributing
 

@@ -69,6 +69,27 @@ type Finding struct {
 	Detail      string   `json:"detail,omitempty"`
 	Resource    string   `json:"resource,omitempty"`
 	Remediation string   `json:"remediation,omitempty"`
+
+	// Summary is the one-line view used by the terminal renderer. It is not
+	// part of the JSON or SARIF output.
+	Summary Summary `json:"-"`
+}
+
+// Summary describes a finding in short, human-readable columns. All fields
+// are optional; a finding without a Summary is shown by its Title.
+type Summary struct {
+	// Key identifies the subject, e.g. "6379/tcp".
+	Key string
+	// Name says what it is, e.g. "Redis".
+	Name string
+	// Source says who exposes it, e.g. "sshd", "NodePort", "container web".
+	Source string
+	// Location says where, e.g. "all interfaces" or "default/redis".
+	Location string
+	// FixTopic and Fix are a one-line remediation shown once per distinct
+	// pair in the "How to fix" section, e.g. "Databases" / "Use ClusterIP".
+	FixTopic string
+	Fix      string
 }
 
 // Sort orders findings by descending severity, then module, resource and title.

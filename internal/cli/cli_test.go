@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,8 +24,9 @@ type fakeModule struct {
 
 func (fakeModule) Name() string        { return "fake" }
 func (fakeModule) Description() string { return "fake module" }
-func (m fakeModule) Run(context.Context, *discovery.Env) ([]report.Finding, error) {
-	return m.findings, m.err
+func (fakeModule) Ready() bool         { return true }
+func (m fakeModule) Run(context.Context, *discovery.Env) (module.Result, error) {
+	return module.Result{Findings: m.findings}, m.err
 }
 
 func run(t *testing.T, m module.Module, discoverErr error, args ...string) (int, string, string) {
@@ -137,8 +139,14 @@ func TestModuleOutputAndWarnings(t *testing.T) {
 	if !strings.Contains(stdout, `"rule": "fake/x"`) {
 		t.Fatalf("stdout: %s", stdout)
 	}
-	if !strings.Contains(stderr, "Warning: not root") || strings.ContainsRune(stderr, '\x1b') {
+	if !strings.Contains(stderr, "! not root") || strings.ContainsRune(stderr, '\x1b') {
 		t.Fatalf("stderr: %q", stderr)
+	}
+
+	// In the terminal report the warning is a note printed once in stdout.
+	code, stdout, stderr = run(t, m, nil, "fake")
+	if code != ExitOK || strings.Contains(stderr, "not root") || strings.Count(stdout, "! not root") != 1 || strings.ContainsRune(stdout, '\x1b') {
+		t.Fatalf("stdout=%q stderr=%q", stdout, stderr)
 	}
 }
 
@@ -205,5 +213,61 @@ func TestColorEnabled(t *testing.T) {
 	var buf bytes.Buffer
 	if colorEnabled(&buf, func(string) string { return "" }, isTerminalWriter) {
 		t.Error("buffers are not terminals")
+	}
+}
+
+func TestTableOutputFlagsAndColor(t *testing.T) {
+	findings := []report.Finding{
+		{Module: "fake", Rule: "fake/x", Severity: report.SeverityHigh, Title: "Redis exposed", Detail: "explained in depth",
+			Summary: report.Summary{Key: "6379/tcp", Name: "Redis", Source: "redis-server", Location: "all interfaces", FixTopic: "Databases", Fix: "Bind to localhost"}},
+		{Module: "fake", Rule: "fake/y", Severity: report.SeverityInfo, Title: "ingress",
+			Summary: report.Summary{Key: "443/tcp", Name: "traefik", Source: "LoadBalancer", Location: "kube-system/traefik"}},
+	}
+	tests := []struct {
+		name      string
+		tty       bool
+		env       map[string]string
+		args      []string
+		wantColor bool
+		want      []string
+		notWant   []string
+	}{
+		{name: "terminal", tty: true, wantColor: true, want: []string{"kusabi fake · vps1", "+ 1 info (traefik)"}, notWant: []string{"explained in depth"}},
+		{name: "NO_COLOR", tty: true, env: map[string]string{"NO_COLOR": "1"}, want: []string{"HIGH (1)"}},
+		{name: "TERM=dumb", tty: true, env: map[string]string{"TERM": "dumb"}, want: []string{"HIGH (1)"}},
+		{name: "pipe", want: []string{"HIGH (1)"}},
+		{name: "--all", args: []string{"--all"}, want: []string{"INFO (1)", "443/tcp"}, notWant: []string{"use --all"}},
+		{name: "--details", args: []string{"--details"}, want: []string{"explained in depth"}},
+		{name: "-v", args: []string{"-v"}, want: []string{"explained in depth"}},
+		{name: "narrow terminal", tty: true, env: map[string]string{"COLUMNS": "40"}, wantColor: true, want: []string{"all int…"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg, err := module.NewRegistry(fakeModule{findings: findings})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			cfg := testConfig(t, reg, &stdout, &stderr)
+			cfg.IsTerminal = func(w io.Writer) bool { return tt.tty && w == &stdout }
+			cfg.Getenv = func(k string) string { return tt.env[k] }
+			if code := execute(t, cfg, append([]string{"fake"}, tt.args...)...); code != ExitOK {
+				t.Fatalf("exit = %d: %s", code, stderr.String())
+			}
+			out := stdout.String()
+			if got := strings.ContainsRune(out, '\x1b'); got != tt.wantColor {
+				t.Fatalf("color = %v, want %v:\n%q", got, tt.wantColor, out)
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("missing %q:\n%s", w, out)
+				}
+			}
+			for _, w := range tt.notWant {
+				if strings.Contains(out, w) {
+					t.Errorf("unexpected %q:\n%s", w, out)
+				}
+			}
+		})
 	}
 }

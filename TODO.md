@@ -44,6 +44,11 @@ Goal: notice scheduled jobs that stopped running or keep failing.
   notification setup via the shared `setupNotifier` flow, write
   atomically with mode 0644, and support `--uninstall`.
 - More notifiers (Telegram, Discord) through `internal/notify/providers`.
+- Firewall provider integration, starting with Hetzner Cloud Firewall (read-only API token),
+  built like the notifiers: one package per provider behind a small interface. Adjust the
+  severity of port findings to their real reachability.
+- v0.3: `kusabi ui`, a TUI built with Bubble Tea + Lip Gloss: pixel art logo, one tab per
+  module, Enter for details, q to quit. The default CLI output stays as it is.
 - Sign releases (cosign / GitHub artifact attestations) and verify signatures in `install.sh`.
 - Consider replacing client-go (most of the ~28 MB binary) with a minimal REST client that only
   lists Services and Ingresses, keeping the guarded transport and kubeconfig restrictions.

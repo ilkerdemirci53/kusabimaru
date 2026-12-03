@@ -19,6 +19,7 @@ const fakeHookURL = "https://hooks.example.invalid/services/T1/B1/TOPSECRETTOKEN
 
 type namedModule struct {
 	name     string
+	notReady bool
 	findings []report.Finding
 	err      error
 	panics   bool
@@ -27,14 +28,15 @@ type namedModule struct {
 
 func (m namedModule) Name() string        { return m.name }
 func (m namedModule) Description() string { return m.name }
-func (m namedModule) Run(context.Context, *discovery.Env) ([]report.Finding, error) {
+func (m namedModule) Ready() bool         { return !m.notReady }
+func (m namedModule) Run(context.Context, *discovery.Env) (module.Result, error) {
 	if m.ran != nil {
 		*m.ran++
 	}
 	if m.panics {
 		panic("boom")
 	}
-	return m.findings, m.err
+	return module.Result{Findings: m.findings}, m.err
 }
 
 func finding(module string, sev report.Severity) report.Finding {
@@ -329,12 +331,46 @@ func TestScanNotifyFailureKeepsExitCode(t *testing.T) {
 	if code := h.run(t, "scan", "--notify"); code != ExitOK {
 		t.Fatalf("notification failure changed exit code to %d", code)
 	}
-	if !strings.Contains(h.stderr.String(), "Warning: notify:") {
+	if !strings.Contains(h.stderr.String(), "! notify:") {
 		t.Fatalf("expected a warning, got %q", h.stderr.String())
 	}
 	h.assertNoSecret(t)
 
 	if code := h.run(t, "scan", "--notify", "--fail-on", "high"); code != ExitFindings {
 		t.Fatalf("exit = %d, want %d", code, ExitFindings)
+	}
+}
+
+func TestScanSkipsModulesThatAreNotReady(t *testing.T) {
+	runs := 0
+	placeholder := namedModule{name: "eol", notReady: true, ran: &runs,
+		findings: []report.Finding{module.NotImplemented("eol")}}
+	ready := namedModule{name: "a", findings: []report.Finding{finding("a", report.SeverityLow)}}
+	reg, err := module.NewRegistry(ready, placeholder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	cfg := testConfig(t, reg, &stdout, &stderr)
+
+	if code := execute(t, cfg, "scan", "--all"); code != ExitOK {
+		t.Fatalf("exit = %d: %s", code, stderr.String())
+	}
+	out := stdout.String()
+	if runs != 0 || strings.Contains(out, "not implemented") || strings.Contains(out, "── eol") {
+		t.Fatalf("placeholder shown in scan:\n%s", out)
+	}
+	for _, want := range []string{"kusabi scan · vps1", "── a ", "a finding"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("scan output missing %q:\n%s", want, out)
+		}
+	}
+
+	stdout.Reset()
+	if code := execute(t, cfg, "eol"); code != ExitOK || !strings.Contains(stdout.String(), "The eol module is not implemented yet") {
+		t.Fatalf("own command must still explain the placeholder: %d\n%s", code, stdout.String())
+	}
+	if strings.Contains(stdout.String(), "── ") {
+		t.Fatal("single module output has no section header")
 	}
 }

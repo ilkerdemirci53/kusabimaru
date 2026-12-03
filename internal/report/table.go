@@ -4,134 +4,362 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
 
-const maxCellRunes = 60
+// DefaultWidth is used when the terminal width is unknown.
+const DefaultWidth = 100
 
 const (
-	ansiReset = "\x1b[0m"
-	ansiBold  = "\x1b[1m"
-	ansiDim   = "\x1b[2m"
+	minWidth     = 40
+	indent       = "  "
+	detailIndent = "      "
+	columnGap    = 3
+	minColumn    = 4
+	maxInfoNames = 3
 )
 
-var severityColors = map[Severity]string{
-	SeverityInfo:     "\x1b[36m",
-	SeverityLow:      "\x1b[34m",
-	SeverityMedium:   "\x1b[33m",
-	SeverityHigh:     "\x1b[31m",
-	SeverityCritical: "\x1b[1;35m",
+// terminal renders the human-readable report. It knows nothing about any
+// particular module: rows come from Finding.Summary.
+type terminal struct {
+	w     *bufio.Writer
+	st    Style
+	opts  Options
+	width int
 }
 
-type painter bool
-
-func (p painter) paint(code, s string) string {
-	if !p || code == "" {
-		return s
+func renderTerminal(w io.Writer, r Report, opts Options) error {
+	t := &terminal{w: bufio.NewWriter(w), st: NewStyle(opts.Color), opts: opts, width: opts.Width}
+	if t.width <= 0 {
+		t.width = DefaultWidth
 	}
-	return code + s + ansiReset
+	t.width = max(t.width, minWidth)
+
+	title := "kusabi " + r.Command
+	if r.Host != "" {
+		title += " · " + r.Host
+	}
+	t.line(t.st.Bold(truncate(title, t.width)))
+	t.line("")
+	if len(r.Notes) > 0 {
+		t.notes(r.Notes)
+		t.line("")
+	}
+
+	total := 0
+	for _, s := range r.Sections {
+		if r.ShowSections {
+			t.line(t.st.Bold(truncate("── "+s.Module+" ", t.width)) + t.st.Dim(strings.Repeat("─", max(0, min(t.width, 60)-utf8.RuneCountInString(s.Module)-4))))
+			t.line("")
+		}
+		t.section(s)
+		total += len(s.Findings)
+	}
+
+	if total > 0 {
+		summary := plural(total, "finding", "findings")
+		if !t.opts.Details {
+			summary += " · run with --details for full explanations"
+		}
+		t.line(t.st.Dim(truncate(summary, t.width)))
+	}
+	return t.w.Flush()
 }
 
-func renderTable(w io.Writer, findings []Finding, opts Options) error {
-	bw := bufio.NewWriter(w)
-	p := painter(opts.Color)
+func (t *terminal) line(s string) {
+	_, _ = t.w.WriteString(s)
+	_ = t.w.WriteByte('\n')
+}
 
-	if len(findings) == 0 {
-		fmt.Fprintln(bw, "No findings.")
-		return bw.Flush()
-	}
+func (t *terminal) section(s Section) {
+	findings := slices.Clone(s.Findings)
+	Sort(findings)
 
-	headers := []string{"#", "SEVERITY", "MODULE", "RESOURCE", "TITLE"}
-	rows := make([][]string, len(findings))
-	for i, f := range findings {
-		rows[i] = []string{
-			fmt.Sprint(i + 1),
-			strings.ToUpper(f.Severity.String()),
-			f.Module,
-			truncate(f.Resource, maxCellRunes),
-			f.Title,
+	var visible, hidden []Finding
+	for _, f := range findings {
+		if f.Severity == SeverityInfo && !t.opts.ShowAll {
+			hidden = append(hidden, f)
+		} else {
+			visible = append(visible, f)
 		}
 	}
-	widths := columnWidths(headers, rows)
 
-	writeRow(bw, headers, widths, func(_ int, cell string) string { return p.paint(ansiBold, cell) })
-	for i, row := range rows {
+	if len(visible) == 0 {
+		ok := s.OK
+		if ok == "" {
+			ok = "No issues found"
+		}
+		t.line(t.st.Success(truncate(ok, t.width-2)))
+		t.line("")
+	} else {
+		t.groups(visible)
+	}
+
+	if len(hidden) > 0 {
+		t.line(t.st.Dim(truncate(infoLine(hidden), t.width)))
+		t.line("")
+	}
+	if len(s.Notes) > 0 {
+		t.notes(s.Notes)
+		t.line("")
+	}
+	if t.fixes(visible) {
+		t.line("")
+	}
+}
+
+// groups prints visible findings grouped by severity, one aligned row each.
+func (t *terminal) groups(findings []Finding) {
+	var rows [][]string
+	for _, f := range findings {
+		if hasColumns(f) {
+			rows = append(rows, rowCells(f))
+		}
+	}
+	widths := fitColumns(rows, t.width-len(indent))
+
+	seenDetail := map[string]bool{}
+	for i := 0; i < len(findings); {
 		sev := findings[i].Severity
-		writeRow(bw, row, widths, func(col int, cell string) string {
-			if col == 1 {
-				return p.paint(severityColors[sev], cell)
+		j := i
+		for j < len(findings) && findings[j].Severity == sev {
+			j++
+		}
+		t.line(t.st.Severity(sev, strings.ToUpper(sev.String())) + fmt.Sprintf(" (%d)", j-i))
+		for _, f := range findings[i:j] {
+			if hasColumns(f) {
+				t.row(rowCells(f), widths)
+			} else {
+				// Findings without a summary are shown by their title.
+				t.line(indent + t.st.Bold(truncate(f.Title, t.width-len(indent))))
 			}
-			return cell
-		})
+			if t.opts.Details {
+				t.details(f, seenDetail)
+			}
+		}
+		t.line("")
+		i = j
 	}
-
-	fmt.Fprintln(bw)
-	for i, f := range findings {
-		fmt.Fprintf(bw, "%s %s\n", p.paint(ansiBold, fmt.Sprintf("[%d]", i+1)), p.paint(ansiBold, f.Title))
-		writeField(bw, p, "resource", f.Resource)
-		writeField(bw, p, "detail", f.Detail)
-		writeField(bw, p, "fix", f.Remediation)
-		writeField(bw, p, "rule", f.Rule)
-		fmt.Fprintln(bw)
-	}
-	fmt.Fprintln(bw, summary(findings))
-	return bw.Flush()
 }
 
-func writeField(w io.Writer, p painter, label, value string) {
-	if value == "" {
-		return
-	}
-	fmt.Fprintf(w, "    %s %s\n", p.paint(ansiDim, label+":"), value)
+func hasColumns(f Finding) bool {
+	s := f.Summary
+	return s.Key != "" || s.Name != "" || s.Source != "" || s.Location != ""
 }
 
-// writeRow pads cells before styling so escape codes do not skew alignment.
-func writeRow(w io.Writer, cells []string, widths []int, style func(col int, cell string) string) {
+func rowCells(f Finding) []string {
+	s := f.Summary
+	return []string{s.Key, s.Name, s.Source, s.Location}
+}
+
+var columnStyles = []func(Style, string) string{Style.Accent, Style.Bold, Style.Dim, Style.Dim}
+
+// row pads cells before styling so escape codes never skew alignment.
+func (t *terminal) row(cells []string, widths []int) {
+	var b strings.Builder
+	b.WriteString(indent)
+	last := -1
+	for i := range cells {
+		if widths[i] > 0 {
+			last = i
+		}
+	}
 	for i, cell := range cells {
-		padded := cell
-		if i < len(cells)-1 {
-			padded += strings.Repeat(" ", widths[i]-utf8.RuneCountInString(cell)+2)
+		if widths[i] == 0 {
+			continue
 		}
-		fmt.Fprint(w, style(i, padded))
+		cell = truncate(cell, widths[i])
+		pad := ""
+		if i < last {
+			pad = strings.Repeat(" ", widths[i]-utf8.RuneCountInString(cell)+columnGap)
+		}
+		b.WriteString(columnStyles[i](t.st, cell))
+		b.WriteString(pad)
 	}
-	fmt.Fprintln(w)
+	t.line(strings.TrimRight(b.String(), " "))
 }
 
-func columnWidths(headers []string, rows [][]string) []int {
-	widths := make([]int, len(headers))
-	for i, h := range headers {
-		widths[i] = utf8.RuneCountInString(h)
+// details prints the full explanation under a row. Text already shown in
+// this section (shared explanations) is not repeated.
+func (t *terminal) details(f Finding, seen map[string]bool) {
+	width := t.width - len(detailIndent)
+	if hasColumns(f) && f.Title != "" {
+		t.wrapped(f.Title, width, detailIndent, detailIndent, t.st.Bold)
 	}
-	for _, row := range rows {
-		for i, cell := range row {
-			widths[i] = max(widths[i], utf8.RuneCountInString(cell))
+	for _, text := range []string{f.Detail, f.Remediation} {
+		if text == "" || seen[text] {
+			continue
 		}
+		seen[text] = true
+		prefix := ""
+		if text == f.Remediation {
+			prefix = "Fix: "
+		}
+		t.wrapped(prefix+text, width, detailIndent, detailIndent, func(s string) string { return s })
+	}
+	ref := f.Rule
+	if f.Resource != "" {
+		ref += " · " + f.Resource
+	}
+	t.line(detailIndent + t.st.Dim(truncate(ref, width)))
+}
+
+// fixes prints the distinct one-line remediations of the visible findings.
+func (t *terminal) fixes(findings []Finding) bool {
+	type fix struct{ topic, text string }
+	var list []fix
+	seen := map[fix]bool{}
+	for _, f := range findings {
+		x := fix{f.Summary.FixTopic, f.Summary.Fix}
+		if x.text == "" || seen[x] {
+			continue
+		}
+		seen[x] = true
+		list = append(list, x)
+	}
+	if len(list) == 0 {
+		return false
+	}
+
+	topicWidth := 0
+	for _, x := range list {
+		topicWidth = max(topicWidth, utf8.RuneCountInString(x.topic))
+	}
+	topicWidth = min(topicWidth, (t.width-len(indent))/2)
+
+	t.line(t.st.Bold("How to fix"))
+	prev := ""
+	for _, x := range list {
+		topic := ""
+		if x.topic != prev {
+			topic = truncate(x.topic, topicWidth)
+		}
+		prev = x.topic
+		pad := strings.Repeat(" ", topicWidth-utf8.RuneCountInString(topic)+2)
+		rest := t.width - len(indent) - topicWidth - 2
+		t.line(strings.TrimRight(indent+topic+pad+truncate(x.text, rest), " "))
+	}
+	return true
+}
+
+func (t *terminal) notes(notes []string) {
+	for _, n := range notes {
+		for i, l := range wrap(n, t.width-2) {
+			if i == 0 {
+				t.line(t.st.Warning(l))
+			} else {
+				t.line(t.st.paint(ansiYellow, "  "+l))
+			}
+		}
+	}
+}
+
+func (t *terminal) wrapped(text string, width int, first, rest string, style func(string) string) {
+	for i, l := range wrap(text, width) {
+		prefix := rest
+		if i == 0 {
+			prefix = first
+		}
+		t.line(prefix + style(l))
+	}
+}
+
+func infoLine(hidden []Finding) string {
+	var names []string
+	for _, f := range hidden {
+		n := f.Summary.Name
+		if n == "" {
+			n = f.Module
+		}
+		if !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	if len(names) > maxInfoNames {
+		names = append(names[:maxInfoNames], "…")
+	}
+	return fmt.Sprintf("+ %d info (%s) · use --all to show", len(hidden), strings.Join(names, ", "))
+}
+
+// fitColumns returns the column widths, shrinking the widest column until
+// the row fits. Columns that are empty in every row get width 0.
+func fitColumns(rows [][]string, avail int) []int {
+	if len(rows) == 0 {
+		return nil
+	}
+	widths := make([]int, len(rows[0]))
+	for _, r := range rows {
+		for i, c := range r {
+			widths[i] = max(widths[i], utf8.RuneCountInString(c))
+		}
+	}
+	used := func() int {
+		n, cols := 0, 0
+		for _, w := range widths {
+			if w > 0 {
+				n += w
+				cols++
+			}
+		}
+		return n + max(0, cols-1)*columnGap
+	}
+	for used() > avail {
+		widest := 0
+		for i, w := range widths {
+			if w >= widths[widest] {
+				widest = i
+			}
+		}
+		if widths[widest] <= minColumn {
+			break
+		}
+		widths[widest]--
 	}
 	return widths
 }
 
+// wrap splits text into lines of at most width runes, breaking at spaces.
+func wrap(text string, width int) []string {
+	width = max(width, 10)
+	var lines []string
+	var cur []string
+	n := 0
+	for _, word := range strings.Fields(text) {
+		wl := utf8.RuneCountInString(word)
+		if wl > width {
+			word, wl = truncate(word, width), width
+		}
+		if n > 0 && n+1+wl > width {
+			lines = append(lines, strings.Join(cur, " "))
+			cur, n = nil, 0
+		}
+		if n > 0 {
+			n++
+		}
+		cur = append(cur, word)
+		n += wl
+	}
+	if len(cur) > 0 {
+		lines = append(lines, strings.Join(cur, " "))
+	}
+	return lines
+}
+
 func truncate(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
 	if utf8.RuneCountInString(s) <= limit {
 		return s
 	}
 	return string([]rune(s)[:limit-1]) + "…"
 }
 
-func summary(findings []Finding) string {
-	counts := make([]int, len(severityNames))
-	for _, f := range findings {
-		counts[f.Severity]++
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
 	}
-	var parts []string
-	for s := SeverityCritical; s >= SeverityInfo; s-- {
-		if counts[s] > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", counts[s], s))
-		}
-	}
-	noun := "findings"
-	if len(findings) == 1 {
-		noun = "finding"
-	}
-	return fmt.Sprintf("%d %s: %s", len(findings), noun, strings.Join(parts, ", "))
+	return fmt.Sprintf("%d %s", n, many)
 }

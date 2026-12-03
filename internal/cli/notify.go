@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -67,11 +68,10 @@ func newNotifyStatusCommand(cfg Config) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			for _, p := range cfg.Providers {
-				state := "not configured"
-				for _, c := range configured {
-					if c == p.Name() {
-						state = "configured"
-					}
+				st := cfg.style(out)
+				state := st.Dim("not configured")
+				if slices.Contains(configured, p.Name()) {
+					state = st.Good("configured")
 				}
 				if _, err := fmt.Fprintf(out, "%s: %s\n", p.Name(), state); err != nil {
 					return err
@@ -105,8 +105,8 @@ func setupNotifier(ctx context.Context, cfg Config, p notify.Provider) error {
 	if err := notify.Configure(ctx, cfg.NotifyStore, p, settings, cfg.HTTPClient, host); err != nil {
 		return fmt.Errorf("%s: %w", p.Name(), err)
 	}
-	_, err = fmt.Fprintf(cfg.Stdout, "Test message delivered and %s saved to %s.\n"+
-		"Run 'kusabi scan --notify' (the systemd timer does) to send notifications.\n", p.Name(), path)
+	done := cfg.style(cfg.Stdout).Success(fmt.Sprintf("Test message delivered and %s saved to %s.", p.Name(), path))
+	_, err = fmt.Fprintf(cfg.Stdout, "%s\nRun 'kusabi scan --notify' (the systemd timer does) to send notifications.\n", done)
 	return err
 }
 
@@ -120,11 +120,11 @@ func removeNotifier(cfg Config, p notify.Provider) error {
 	if err != nil {
 		return err
 	}
-	msg := fmt.Sprintf("%s removed.\n", p.Name())
+	msg := cfg.style(cfg.Stdout).Success(p.Name() + " removed.")
 	if !removed {
-		msg = fmt.Sprintf("%s was not configured; nothing changed.\n", p.Name())
+		msg = p.Name() + " was not configured; nothing changed."
 	}
-	_, err = fmt.Fprint(cfg.Stdout, msg)
+	_, err = fmt.Fprintln(cfg.Stdout, msg)
 	return err
 }
 
