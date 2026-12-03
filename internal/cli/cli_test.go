@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/ilkerdemirci53/kusabimaru/internal/discovery"
 	"github.com/ilkerdemirci53/kusabimaru/internal/module"
+	"github.com/ilkerdemirci53/kusabimaru/internal/notify"
 	"github.com/ilkerdemirci53/kusabimaru/internal/report"
 )
 
@@ -38,24 +41,49 @@ func runWithOptions(t *testing.T, m module.Module, discoverErr error, args ...st
 	}
 	var stdout, stderr bytes.Buffer
 	var gotOpts discovery.Options
-	root := NewRootCommand(Config{
+	cfg := testConfig(t, reg, &stdout, &stderr)
+	cfg.Discover = func(_ context.Context, opts discovery.Options) (*discovery.Env, error) {
+		gotOpts = opts
+		if discoverErr != nil {
+			return nil, discoverErr
+		}
+		return &discovery.Env{FS: fstest.MapFS{}, Warnings: []string{"not root \x1b[31m"}}, nil
+	}
+	code := execute(t, cfg, args...)
+	return code, stdout.String(), stderr.String(), gotOpts
+}
+
+// testConfig returns a Config that never touches the real host: a temporary
+// notification store owned by the current user, root euid and no stdin.
+func testConfig(t *testing.T, reg *module.Registry, stdout, stderr *bytes.Buffer) Config {
+	t.Helper()
+	base := t.TempDir()
+	return Config{
 		Registry: reg,
 		Build:    BuildInfo{Version: "1.0.0", Commit: "abc123", Date: "2026-01-01"},
-		Discover: func(_ context.Context, opts discovery.Options) (*discovery.Env, error) {
-			gotOpts = opts
-			if discoverErr != nil {
-				return nil, discoverErr
-			}
-			return &discovery.Env{FS: fstest.MapFS{}, Warnings: []string{"not root \x1b[31m"}}, nil
+		Discover: func(context.Context, discovery.Options) (*discovery.Env, error) {
+			return &discovery.Env{FS: fstest.MapFS{}}, nil
 		},
 		Executable: func() (string, error) { return "/usr/bin/kusabi", nil },
 		Getenv:     func(string) string { return "" },
-		Stdout:     &stdout,
-		Stderr:     &stderr,
-	})
+		Geteuid:    func() int { return 0 },
+		Hostname:   func() (string, error) { return "vps1", nil },
+		Stdin:      strings.NewReader(""),
+		Stdout:     stdout,
+		Stderr:     stderr,
+		NotifyStore: &notify.Store{
+			ConfigDir: filepath.Join(base, "etc"),
+			StateDir:  filepath.Join(base, "state"),
+			OwnerUID:  int64(os.Getuid()),
+		},
+	}
+}
+
+func execute(t *testing.T, cfg Config, args ...string) int {
+	t.Helper()
+	root := NewRootCommand(cfg)
 	root.SetArgs(args)
-	code := Execute(t.Context(), root, &stderr)
-	return code, stdout.String(), stderr.String(), gotOpts
+	return Execute(t.Context(), root, cfg.Stderr)
 }
 
 func TestDockerSocketFlagIsPassedToDiscovery(t *testing.T) {
@@ -137,10 +165,14 @@ func TestInstallTimerIsDryRun(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("code = %d", code)
 	}
-	for _, want := range []string{"Dry run", "ExecStart=-/usr/bin/kusabi fake --output json --fail-on high", "OnCalendar=daily", "NoNewPrivileges=yes"} {
+	for _, want := range []string{"Dry run", "\nExecStart=/usr/bin/kusabi scan --notify --fail-on high\n",
+		"StateDirectory=kusabi", "OnCalendar=daily", "NoNewPrivileges=yes"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output missing %q:\n%s", want, stdout)
 		}
+	}
+	if n := strings.Count(stdout, "ExecStart="); n != 1 || strings.Contains(stdout, "ExecStart=-") {
+		t.Errorf("want exactly one ExecStart without '-' prefix:\n%s", stdout)
 	}
 }
 

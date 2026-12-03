@@ -23,16 +23,13 @@ var safeUnitPath = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
 func newInstallTimerCommand(cfg Config) *cobra.Command {
 	return &cobra.Command{
 		Use:   "install-timer",
-		Short: "Show the systemd service and timer that would run all checks daily (dry run)",
-		Long: "Prints the systemd units kusabi would install to run every module daily.\n" +
-			"This is currently a dry run: nothing is written. A future version will install the units after explicit confirmation.",
+		Short: "Show the systemd service and timer that would run 'kusabi scan' daily (dry run)",
+		Long: "Prints the systemd units kusabi would install to run 'kusabi scan --notify' daily.\n" +
+			"This is currently a dry run: nothing is written. A future version will install the units after explicit\n" +
+			"confirmation and offer to set up notifications through the same flow as 'kusabi notify <service>'.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			var names []string
-			for _, m := range cfg.Registry.All() {
-				names = append(names, m.Name())
-			}
-			return writeTimerPlan(cmd.OutOrStdout(), binaryPath(cfg.Executable), names)
+			return writeTimerPlan(cmd.OutOrStdout(), binaryPath(cfg.Executable))
 		},
 	}
 }
@@ -52,14 +49,10 @@ func binaryPath(executable func() (string, error)) string {
 	return p
 }
 
-func writeTimerPlan(w io.Writer, bin string, modules []string) error {
-	var exec strings.Builder
-	for _, m := range modules {
-		// "-" keeps one module with findings from skipping the rest; systemd
-		// still logs every non-zero exit status in the journal.
-		fmt.Fprintf(&exec, "ExecStart=-%s %s --output json --fail-on high\n", bin, m)
-	}
-
+// writeTimerPlan prints the units. A single ExecStart lets the unit enter the
+// failed state when the scan finds high findings or a module fails, which is
+// what systemd alerting (OnFailure=, monitoring) keys on.
+func writeTimerPlan(w io.Writer, bin string) error {
 	service := fmt.Sprintf(`[Unit]
 Description=kusabimaru periodic server checks
 Documentation=https://github.com/ilkerdemirci53/kusabimaru
@@ -68,7 +61,10 @@ After=network-online.target docker.service
 
 [Service]
 Type=oneshot
-%sNoNewPrivileges=yes
+ExecStart=%s scan --notify --fail-on high
+StateDirectory=kusabi
+StateDirectoryMode=0700
+NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes
@@ -86,7 +82,7 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
-`, exec.String())
+`, bin)
 
 	timer := `[Unit]
 Description=Run kusabimaru checks daily
@@ -107,6 +103,8 @@ WantedBy=timers.target
 # %[2]s/%[1]s.service
 %[3]s
 # %[2]s/%[1]s.timer
-%[4]s`, unitName, unitDir, service, timer)
+%[4]s
+# Optional: to receive notifications from the timer, run e.g. 'sudo kusabi notify slack'.
+`, unitName, unitDir, service, timer)
 	return err
 }

@@ -40,9 +40,10 @@ Goal: notice scheduled jobs that stopped running or keep failing.
 
 ## Platform
 
-- `install-timer`: actually install the units after explicit confirmation (`--yes`), write
+- `install-timer`: actually install the units after explicit confirmation (`--yes`), offer
+  notification setup via the shared `setupNotifier` flow, write
   atomically with mode 0644, and support `--uninstall`.
-- `kusabi all` (or `scan`) to run every module in one report.
+- More notifiers (Telegram, Discord) through `internal/notify/providers`.
 - Sign releases (cosign / GitHub artifact attestations) and verify signatures in `install.sh`.
 - Consider replacing client-go (most of the ~28 MB binary) with a minimal REST client that only
   lists Services and Ingresses, keeping the guarded transport and kubeconfig restrictions.

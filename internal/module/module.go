@@ -25,7 +25,7 @@ var validName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
 func isReserved(name string) bool {
 	switch name {
-	case "help", "completion", "version", "install-timer":
+	case "help", "completion", "version", "install-timer", "scan", "notify":
 		return true
 	}
 	return false

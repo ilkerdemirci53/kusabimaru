@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/ilkerdemirci53/kusabimaru/internal/discovery"
 	"github.com/ilkerdemirci53/kusabimaru/internal/module"
+	"github.com/ilkerdemirci53/kusabimaru/internal/notify"
 	"github.com/ilkerdemirci53/kusabimaru/internal/report"
 )
 
@@ -38,8 +40,16 @@ type Config struct {
 	Discover   func(context.Context, discovery.Options) (*discovery.Env, error)
 	Executable func() (string, error)
 	Getenv     func(string) string
+	Geteuid    func() int
+	Hostname   func() (string, error)
+	Stdin      io.Reader
 	Stdout     io.Writer
 	Stderr     io.Writer
+
+	// Notifications (optional feature).
+	Providers   []notify.Provider
+	NotifyStore *notify.Store
+	HTTPClient  *http.Client
 }
 
 // ExitError makes a command exit with Code. Err, if set, is printed.
@@ -87,7 +97,12 @@ func NewRootCommand(cfg Config) *cobra.Command {
 	for _, m := range cfg.Registry.All() {
 		root.AddCommand(newModuleCommand(m, cfg, flags))
 	}
-	root.AddCommand(newVersionCommand(cfg), newInstallTimerCommand(cfg))
+	root.AddCommand(
+		newScanCommand(cfg, flags),
+		newNotifyCommand(cfg),
+		newVersionCommand(cfg),
+		newInstallTimerCommand(cfg),
+	)
 	return root
 }
 

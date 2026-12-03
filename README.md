@@ -27,19 +27,40 @@ The script downloads the latest release for your architecture (amd64/arm64), ver
 ## Usage
 
 ```bash
+kusabi scan               # run every module, one combined report
 kusabi ports              # human-readable table
 kusabi eol --output json  # JSON output for pipelines
 kusabi ports -o sarif     # SARIF for code scanning tools
-kusabi install-timer      # preview the systemd timer that runs checks periodically (dry run for now)
+kusabi install-timer      # preview the systemd timer that runs `kusabi scan` daily (dry run for now)
 ```
 
-kusabi is read-only: it never changes your system. Run it with `sudo` for a complete report; without root it warns and skips what it cannot read (process names, UFW rules, the Docker socket, k3s/microk8s kubeconfigs).
+The checks are read-only: they never change your system. Only `kusabi notify` writes files, and only after saying what it will do. Run it with `sudo` for a complete report; without root it warns and skips what it cannot read (process names, UFW rules, the Docker socket, k3s/microk8s kubeconfigs).
 
 By default kusabi exits `0` whenever it runs successfully. In CI or scripts add `--fail-on <severity>` (e.g. `--fail-on high`) to exit `1` when a finding is at or above that level; `2` always means a runtime error. Colors follow [`NO_COLOR`](https://no-color.org). For rootless Docker pass `--docker-socket /run/user/<uid>/docker.sock`.
 
+## Notifications (optional)
+
+```bash
+sudo kusabi notify slack            # asks for the webhook URL, sends a test message, then saves it
+sudo kusabi notify status           # shows which notifiers are configured (never the URL)
+sudo kusabi notify slack --remove   # removes it
+sudo kusabi scan --notify           # sends new and resolved findings (default: --notify-on high)
+```
+
+The webhook URL is only asked interactively (or read as one line from stdin), never as a flag, so it does not end up in shell history or `ps`. It is stored in `/etc/kusabi/config.json` (root only, mode 0600). Only `https://hooks.slack.com/services/...` URLs are accepted. kusabi remembers what it already reported in `/var/lib/kusabi/state.json` and only sends a message when findings appear or are resolved. A failed notification prints a warning but never changes the scan's exit code. Without a configuration, `--notify` does nothing.
+
+### Adding a notifier
+
+Telegram, Discord and others plug in the same way as Slack:
+
+1. Create `internal/notify/<name>/` with a type implementing `notify.Provider` (`Name`, `Description`, `Fields`, `New`) and a `notify.Notifier` (`Name`, `Send`).
+2. Add one line to `internal/notify/providers/providers.go`. `kusabi notify <name>`, `--remove` and `status` are generated from it.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-notifier) for the rules.
+
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add a module and [TODO.md](TODO.md) for the roadmap.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add a module or a notifier and [TODO.md](TODO.md) for the roadmap.
 
 ## License
 

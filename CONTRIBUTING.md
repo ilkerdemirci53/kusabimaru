@@ -18,7 +18,8 @@ make vuln    # govulncheck
    `module.Module` (`Name`, `Description`, `Run`). The name must match `^[a-z][a-z0-9-]*$`;
    it becomes the CLI subcommand.
 2. Register it with one line in `internal/modules/modules.go`. The `kusabi <name>`
-   command, global flags and `install-timer` entry are generated from the registry.
+   command is generated from the registry, and `kusabi scan` (used by the timer) runs it
+   automatically.
 3. Read the outside world only through `discovery.Env`: `env.FS` for files (`/proc`, `/etc`),
    `env.Docker` and `env.Kubernetes` for daemons (nil when absent). Need something new?
    Add a small interface to `internal/discovery`, never call an SDK from a module.
@@ -28,6 +29,32 @@ make vuln    # govulncheck
    (for example `internal/firewall`, `internal/hostfs`).
 6. Write table-driven tests with fixtures (`testing/fstest.MapFS`) and fakes; tests must not
    need a real daemon.
+
+## Adding a notifier
+
+Notifiers deliver `kusabi scan --notify` results (Slack today; Telegram, Discord, ... later).
+Config storage, deduplication, test messages, `--remove` and `status` are shared, so a
+notifier only has to describe its settings and send a message.
+
+1. Create `internal/notify/<name>/` with:
+   - a `Provider` implementing `notify.Provider`:
+     - `Name()`: lowercase, `^[a-z][a-z0-9-]*$`, not `status`; it becomes `kusabi notify <name>`
+       and the key in `/etc/kusabi/config.json`.
+     - `Fields()`: the settings to ask for. Mark tokens and URLs `Secret: true`: they are read
+       without echo and redacted from every error.
+     - `New(settings, client)`: validate strictly (exact host, https only, expected path or
+       token format) and return a `notify.Notifier`. Use the given `*http.Client`; it already
+       has the timeout, no-redirect and TLS 1.2+ policy.
+   - a `Notifier` whose `Send(ctx, report)` renders `notify.Report` (hostname, new and resolved
+     findings, or `Test: true`). Sanitize every external string with `report.Sanitize`, escape
+     the target's markup so findings cannot mention users or inject links, and cap list lengths
+     ("+N more").
+2. Register it with one line in `internal/notify/providers/providers.go`.
+3. Tests: table-driven validation tests, a formatting/escaping test and a send test against
+   `httptest` (never the real service). Assert that the secret never appears in errors.
+
+Never accept secrets from flags, arguments or environment variables, and never log or print
+them, not even partially.
 
 ### Rules of thumb
 

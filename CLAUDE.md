@@ -30,7 +30,11 @@ internal/module/         Module interface + registry
 internal/report/         Finding model + renderers (table/json/sarif)
 internal/discovery/      Env: Docker and Kubernetes client detection, privilege info
 internal/modules/<name>/ one package per module (ports, eol, cron, ...)
+internal/notify/         Notifier/Provider interfaces, secure config + state store, dedup
+internal/notify/<name>/  one package per notifier (slack, ...), registered in notify/providers
 ```
+
+`kusabi scan` runs every module in one report (exit 2 on any module error, else 1 on `--fail-on`, else 0); `--notify` sends new/resolved findings at or above `--notify-on`.
 
 ## Architecture
 
@@ -50,7 +54,8 @@ type Module interface {
 
 ## Security requirements
 
-- Read-only by default; the tool never changes the system. `install-timer` is the only mutating command and currently only prints what it would do.
+- Read-only by default; checks never change the system. Mutating commands (`notify <service>`, `notify ... --remove`, future `install-timer`) require root and state what they will do. `install-timer` currently only prints the units.
+- Notifications (`internal/notify`): secrets only via interactive prompt/stdin, never flags/args/env; stored in `/etc/kusabi/config.json` (dir 0700, file 0600, root-owned, atomic writes, rejected if looser or not root-owned); never printed, logged or put in errors (use `notify.Redact`). Notification failures never change the scan exit code.
 - No shell execution (`sh -c`, etc.). External commands: `exec.CommandContext` with a fixed absolute binary path and a fixed argument list; never mix user input into commands.
 - Validate any file path built from user input against path traversal.
 - Treat data from `/proc`, Docker and Kubernetes as untrusted: return errors instead of panicking, enforce size limits.
