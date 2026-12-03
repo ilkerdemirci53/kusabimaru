@@ -37,9 +37,15 @@ func sanitizeFinding(f Finding) Finding {
 	f.Module = Sanitize(f.Module)
 	f.Rule = Sanitize(f.Rule)
 	f.Title = Sanitize(f.Title)
-	f.Detail = Sanitize(f.Detail)
+	f.Risk = Sanitize(f.Risk)
+	f.Why = Sanitize(f.Why)
 	f.Resource = Sanitize(f.Resource)
 	f.Remediation = Sanitize(f.Remediation)
+	if f.Accepted != nil {
+		a := *f.Accepted
+		a.Reason, a.Expires = Sanitize(a.Reason), Sanitize(a.Expires)
+		f.Accepted = &a
+	}
 	s := &f.Summary
 	for _, p := range []*string{&s.Key, &s.Name, &s.Source, &s.Location, &s.FixTopic, &s.Fix} {
 		*p = Sanitize(*p)

@@ -79,7 +79,7 @@ func TestRun(t *testing.T) {
 				}
 			},
 			want: []string{
-				"low ports/docker-published container web *:8080->80/tcp",
+				"medium ports/docker-published container web *:8080->80/tcp", // nginx on 8080 is an alternative HTTP port
 				"low ports/host-listener host 0.0.0.0:22,[::]:22 (sshd)",
 				"info ports/host-listener host 0.0.0.0:30064 (k3s-server)",
 			},
@@ -195,7 +195,7 @@ func TestRun(t *testing.T) {
 			}
 			for _, f := range res.Findings {
 				s := f.Summary
-				if f.Module != name || f.Title == "" || f.Detail == "" || s.Key == "" || s.Name == "" || s.Source == "" || s.Location == "" {
+				if f.Module != name || f.Title == "" || f.Risk == "" || s.Key == "" || s.Name == "" || s.Source == "" || s.Location == "" {
 					t.Errorf("incomplete finding: %+v", f)
 				}
 				if f.Severity > report.SeverityInfo && s.Fix == "" {
@@ -221,8 +221,8 @@ func TestBypassFindingExplainsDockerChain(t *testing.T) {
 	}
 	f := findings[0]
 	for _, want := range []string{"DOCKER chain", "UFW"} {
-		if !strings.Contains(f.Detail, want) {
-			t.Errorf("detail %q does not mention %q", f.Detail, want)
+		if !strings.Contains(f.Why, want) {
+			t.Errorf("detail %q does not mention %q", f.Why, want)
 		}
 	}
 	for _, want := range []string{"127.0.0.1:8080:80", "DOCKER-USER"} {

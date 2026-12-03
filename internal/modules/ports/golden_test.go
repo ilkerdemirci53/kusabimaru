@@ -9,10 +9,13 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	"github.com/ilkerdemirci53/kusabimaru/internal/accept"
 	"github.com/ilkerdemirci53/kusabimaru/internal/discovery"
 	"github.com/ilkerdemirci53/kusabimaru/internal/report"
 )
@@ -149,9 +152,10 @@ func TestGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	tests := []struct {
-		file  string
-		opts  report.Options
-		notes []string
+		file   string
+		opts   report.Options
+		notes  []string
+		accept bool
 	}{
 		{file: "k3s.golden", opts: report.Options{Width: 100}},
 		{file: "k3s_color.golden", opts: report.Options{Width: 100, Color: true}},
@@ -159,6 +163,8 @@ func TestGolden(t *testing.T) {
 		{file: "k3s_all.golden", opts: report.Options{Width: 100, ShowAll: true}},
 		{file: "k3s_details.golden", opts: report.Options{Width: 100, Details: true}},
 		{file: "k3s_details_narrow.golden", opts: report.Options{Width: 60, Details: true}},
+		{file: "k3s_accepted.golden", opts: report.Options{Width: 100}, accept: true},
+		{file: "k3s_accepted_details.golden", opts: report.Options{Width: 100, Details: true}, accept: true},
 		{file: "k3s_nonroot.golden", opts: report.Options{Width: 100},
 			notes: []string{"Not running as root: process names and UFW rules may be missing. Use sudo for a full report."}},
 		{file: "empty.golden", opts: report.Options{Width: 100}},
@@ -172,6 +178,10 @@ func TestGolden(t *testing.T) {
 			r := report.Report{
 				Command: "ports", Host: "k3s-node-1", Notes: tt.notes,
 				Sections: []report.Section{{Module: name, Findings: res.Findings, Notes: res.Notes, OK: res.OK}},
+			}
+			if tt.accept {
+				r.Sections[0].Findings = slices.Clone(r.Sections[0].Findings)
+				r.Notes = acceptScenario(t, r.Sections)
 			}
 			var buf bytes.Buffer
 			if err := report.Render(&buf, report.FormatTable, r, tt.opts); err != nil {
@@ -192,4 +202,26 @@ func TestGolden(t *testing.T) {
 			}
 		})
 	}
+}
+
+// acceptScenario accepts the Redis NodePort, lets the Postgres acceptance
+// expire, keeps one acceptance that matches nothing and one that expires
+// soon.
+func acceptScenario(t *testing.T, sections []report.Section) []string {
+	t.Helper()
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	var entries []accept.Entry
+	for _, e := range [][4]string{
+		{RuleK8sNodePort, "k8s service perapole-dev/redis-nodeport 30379/tcp->6379", "Only reachable via VPN IP (Hetzner Cloud Firewall)", "2027-06-01"},
+		{RuleK8sNodePort, "k8s service perapole-dev/postgres-nodeport 30432/tcp->5432", "Migration window", "2026-11-30"},
+		{RuleHostListener, "host 0.0.0.0:22,[::]:22 (sshd)", "Key-only auth, fail2ban", "2026-12-20"},
+		{RuleDockerIgnoresUFW, "container old-db 0.0.0.0:5432->5432/tcp", "Removed in October", "2027-03-01"},
+	} {
+		entry, err := accept.Validate(e[0], e[1], e[2], e[3], now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, entry)
+	}
+	return accept.Apply(sections, entries, func(m string) bool { return m == name }, now)
 }

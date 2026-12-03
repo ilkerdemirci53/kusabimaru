@@ -63,16 +63,30 @@ type Finding struct {
 	Module string `json:"module"`
 	// Rule is a stable identifier such as "ports/docker-ufw-bypass", used to
 	// group findings across runs (for example as the SARIF ruleId).
-	Rule        string   `json:"rule"`
-	Severity    Severity `json:"severity"`
-	Title       string   `json:"title"`
-	Detail      string   `json:"detail,omitempty"`
-	Resource    string   `json:"resource,omitempty"`
-	Remediation string   `json:"remediation,omitempty"`
+	Rule     string   `json:"rule"`
+	Severity Severity `json:"severity"`
+	Title    string   `json:"title"`
+	// Risk says why this kind of exposure is dangerous in general; Why
+	// explains the situation on this host (firewall, bind address, ...).
+	Risk        string `json:"risk,omitempty"`
+	Why         string `json:"why,omitempty"`
+	Resource    string `json:"resource,omitempty"`
+	Remediation string `json:"remediation,omitempty"`
+
+	// Accepted is set when the user accepted this finding as a known risk.
+	// Accepted findings are listed separately and never fail a run.
+	Accepted *Acceptance `json:"accepted,omitempty"`
 
 	// Summary is the one-line view used by the terminal renderer. It is not
 	// part of the JSON or SARIF output.
 	Summary Summary `json:"-"`
+}
+
+// Acceptance records why and until when a finding is accepted.
+type Acceptance struct {
+	Reason string `json:"reason"`
+	// Expires is the last day of the acceptance, as YYYY-MM-DD.
+	Expires string `json:"expires"`
 }
 
 // Summary describes a finding in short, human-readable columns. All fields
@@ -104,7 +118,8 @@ func Sort(findings []Finding) {
 	})
 }
 
-// AnyAtLeast reports whether any finding has at least the given severity.
+// AnyAtLeast reports whether any open finding has at least the given
+// severity. Accepted findings are not counted.
 func AnyAtLeast(findings []Finding, threshold Severity) bool {
-	return slices.ContainsFunc(findings, func(f Finding) bool { return f.Severity >= threshold })
+	return slices.ContainsFunc(findings, func(f Finding) bool { return f.Accepted == nil && f.Severity >= threshold })
 }

@@ -73,3 +73,5 @@ func (s Style) Warning(text string) string { return s.paint(ansiYellow, warnPref
 
 // Success formats a one-line success message: "✓ text" in green.
 func (s Style) Success(text string) string { return s.paint(ansiGreen, successPrefix+text) }
+
+func (Style) plain(text string) string { return text }

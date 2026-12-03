@@ -56,12 +56,21 @@ type sarifText struct {
 }
 
 type sarifResult struct {
-	RuleID              string            `json:"ruleId"`
-	RuleIndex           int               `json:"ruleIndex"`
-	Level               string            `json:"level"`
-	Message             sarifText         `json:"message"`
-	Locations           []sarifLocation   `json:"locations,omitempty"`
-	PartialFingerprints map[string]string `json:"partialFingerprints"`
+	RuleID              string             `json:"ruleId"`
+	RuleIndex           int                `json:"ruleIndex"`
+	Level               string             `json:"level"`
+	Message             sarifText          `json:"message"`
+	Locations           []sarifLocation    `json:"locations,omitempty"`
+	PartialFingerprints map[string]string  `json:"partialFingerprints"`
+	Suppressions        []sarifSuppression `json:"suppressions,omitempty"`
+}
+
+// sarifSuppression marks an accepted finding; "external" means the decision
+// is recorded outside the scanned code (in accept.yaml).
+type sarifSuppression struct {
+	Kind          string `json:"kind"`
+	Status        string `json:"status"`
+	Justification string `json:"justification"`
 }
 
 type sarifLocation struct {
@@ -124,8 +133,10 @@ func renderSARIF(w io.Writer, findings []Finding, opts Options) error {
 		}
 
 		msg := f.Title
-		if f.Detail != "" {
-			msg += ". " + f.Detail
+		for _, s := range []string{f.Risk, f.Why} {
+			if s != "" {
+				msg += ". " + s
+			}
 		}
 		res := sarifResult{
 			RuleID:              id,
@@ -133,6 +144,13 @@ func renderSARIF(w io.Writer, findings []Finding, opts Options) error {
 			Level:               sarifLevel(f.Severity),
 			Message:             sarifText{Text: msg},
 			PartialFingerprints: map[string]string{"kusabi/v1": fingerprint(id, f.Resource, f.Title)},
+		}
+		if a := f.Accepted; a != nil {
+			res.Suppressions = []sarifSuppression{{
+				Kind:          "external",
+				Status:        "accepted",
+				Justification: a.Reason + " (accepted until " + a.Expires + ")",
+			}}
 		}
 		if f.Resource != "" {
 			res.Locations = []sarifLocation{{LogicalLocations: []sarifLogicalLocation{{

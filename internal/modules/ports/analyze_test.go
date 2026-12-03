@@ -111,7 +111,7 @@ func TestKnownServiceSeverity(t *testing.T) {
 			if f.Summary.Name != tt.wantName || f.Severity != tt.wantSev {
 				t.Fatalf("got %q %s, want %q %s", f.Summary.Name, f.Severity, tt.wantName, tt.wantSev)
 			}
-			if f.Summary.Fix == "" || f.Summary.FixTopic == "" || f.Detail == "" {
+			if f.Summary.Fix == "" || f.Summary.FixTopic == "" || f.Risk == "" {
 				t.Fatalf("missing fix or detail: %+v", f)
 			}
 		})
@@ -235,11 +235,11 @@ func TestKernelSockets(t *testing.T) {
 			if f.Summary.Source != tt.wantSource || f.Summary.Name != tt.wantName {
 				t.Fatalf("got %q %q", f.Summary.Source, f.Summary.Name)
 			}
-			if tt.wantDetail != "" && !strings.Contains(f.Detail, tt.wantDetail) {
-				t.Fatalf("detail %q lacks %q", f.Detail, tt.wantDetail)
+			if tt.wantDetail != "" && !strings.Contains(f.Why, tt.wantDetail) {
+				t.Fatalf("detail %q lacks %q", f.Why, tt.wantDetail)
 			}
-			if tt.wantDetail == "" && strings.Contains(f.Detail, "kernel") {
-				t.Fatalf("detail must not guess a kernel socket: %q", f.Detail)
+			if tt.wantDetail == "" && strings.Contains(f.Why, "kernel") {
+				t.Fatalf("detail must not guess a kernel socket: %q", f.Why)
 			}
 		})
 	}
@@ -273,8 +273,8 @@ func TestHealthCheckNodePort(t *testing.T) {
 			if got := summarize(findings); strings.Join(got, "|") != strings.Join(tt.want, "|") {
 				t.Fatalf("got %v, want %v", got, tt.want)
 			}
-			if len(tt.services) > 0 && !strings.Contains(findings[0].Detail, "health check NodePort 30774/tcp") {
-				t.Fatalf("detail lacks the health check port: %q", findings[0].Detail)
+			if len(tt.services) > 0 && !strings.Contains(findings[0].Why, "health check NodePort 30774/tcp") {
+				t.Fatalf("detail lacks the health check port: %q", findings[0].Why)
 			}
 		})
 	}
@@ -301,8 +301,8 @@ func TestFirewallNotes(t *testing.T) {
 				t.Fatalf("notes = %q, want %q", notes, tt.want)
 			}
 			for _, f := range findings {
-				if strings.Contains(f.Detail, "UFW") && !tt.in.firewall.Enabled {
-					t.Errorf("detail repeats the firewall note: %q", f.Detail)
+				if strings.Contains(f.Why, "UFW") && !tt.in.firewall.Enabled {
+					t.Errorf("detail repeats the firewall note: %q", f.Why)
 				}
 			}
 		})

@@ -30,19 +30,64 @@ The script downloads the latest release for your architecture (amd64/arm64), ver
 kusabi scan               # run every module, one combined report
 kusabi ports              # exposed ports, grouped by severity
 kusabi ports --all        # also show info findings (ingresses, the ingress controller, ...)
-kusabi ports --details    # full explanation of every finding (-v)
+kusabi ports --details    # Risk, Why, Fix and ID of every finding (-v)
 kusabi eol --output json  # JSON output for pipelines
 kusabi ports -o sarif     # SARIF for code scanning tools
 kusabi install-timer      # preview the systemd timer that runs `kusabi scan` daily (dry run for now)
 ```
 
-The checks are read-only: they never change your system. Only `kusabi notify` writes configuration, and only after saying what it will do (plus a small update-check cache, see below). Run it with `sudo` for a complete report; without root it warns and skips what it cannot read (process names, UFW rules, the Docker socket, k3s/microk8s kubeconfigs).
+The checks are read-only: they never change your system. Only `kusabi notify` and `kusabi accept` write configuration, and only after saying what it will do (plus a small update-check cache, see below). Run it with `sudo` for a complete report; without root it warns and skips what it cannot read (process names, UFW rules, the Docker socket, k3s/microk8s kubeconfigs).
 
-By default kusabi exits `0` whenever it runs successfully. In CI or scripts add `--fail-on <severity>` (e.g. `--fail-on high`) to exit `1` when a finding is at or above that level; `2` always means a runtime error. The terminal report fits your terminal width and is colored only on a terminal; colors follow [`NO_COLOR`](https://no-color.org) and `TERM=dumb`. JSON and SARIF contain the full findings. For rootless Docker pass `--docker-socket /run/user/<uid>/docker.sock`.
+By default kusabi exits `0` whenever it runs successfully. In CI or scripts add `--fail-on <severity>` (e.g. `--fail-on high`) to exit `1` when a finding is at or above that level; `2` always means a runtime error. The terminal report fits your terminal width and is colored only on a terminal; colors follow [`NO_COLOR`](https://no-color.org) and `TERM=dumb`. JSON and SARIF contain the full findings. Lines are at most 100 characters, however wide the terminal. For rootless Docker pass `--docker-socket /run/user/<uid>/docker.sock`.
+
+**Docker and UFW.** Docker publishes ports with its own iptables rules, before UFW's, so `ufw deny` does not protect a published port; kusabi reports that as `ports/docker-ufw-bypass`. If you wired UFW into Docker's `DOCKER-USER` chain with [ufw-docker](https://github.com/chaifeng/ufw-docker), kusabi detects it in `/etc/ufw/after.rules` and evaluates your `ufw route` rules instead: they match the container port (after Docker's DNAT), so for `-p 8080:80` write `ufw route allow proto tcp from <ip> to any port 80`. Without ufw-docker, route rules have no effect on Docker traffic and kusabi says so. Web servers (nginx, apache2, httpd, caddy, haproxy, traefik, envoy) on 80/443 are reported as low, or info when UFW allows them; 8080/8443 stay medium because they usually serve admin panels or development servers.
 
 The timer runs `kusabi scan --notify` once a day. Findings are delivered as deduplicated notifications (see below), so the unit only enters the `failed` state when the scan itself breaks (exit `2`), which is what `OnFailure=` or your monitoring should alert on. The unit keeps systemd hardening on but leaves exactly what the checks need: the Docker socket (`AF_UNIX`), the Kubernetes API and Slack (`AF_INET`/`AF_INET6`), read access to `/root/.kube/config` and `/etc/rancher/k3s/k3s.yaml`, and the capabilities to read other processes' `/proc/<pid>/fd`.
 
 When a new kusabi release is published, interactive runs print a short notice on stderr (checked at most once a day, cached in `~/.cache/kusabi/update.json`; kusabi never updates itself). It is skipped for JSON/SARIF output, `scan --notify`, in CI (`CI` set) and when stderr is not a terminal; `kusabi version` also reports whether you are up to date. Set `KUSABI_NO_UPDATE_CHECK=1` to disable it entirely.
+
+## Accepting a finding
+
+Some findings are deliberate: a Postgres port that your provider firewall only opens to a VPN IP, for example. Record that decision instead of living with the noise:
+
+```bash
+sudo kusabi ports --details
+```
+
+Every finding ends with an ID line, `<rule> · <resource>`:
+
+```
+  5432/tcp  PostgreSQL · container perapilot_test-postgres-1 · all interfaces
+    Risk   An exposed PostgreSQL server invites password brute force and attacks on unpatched versions.
+    Why    Container perapilot_test-postgres-1 (image postgres:17) publishes 5432/tcp on all interfaces. ...
+    Fix    If it only needs local access, publish it on localhost instead ...
+    ID     ports/docker-ufw-bypass · container perapilot_test-postgres-1 0.0.0.0:5432->5432/tcp
+```
+
+Copy the part before ` · ` as `--rule` and the rest as `--resource` (quote it), then add why and until when:
+
+```bash
+sudo kusabi accept add --rule ports/docker-ufw-bypass \
+  --resource "container perapilot_test-postgres-1 0.0.0.0:5432->5432/tcp" \
+  --reason "Only reachable via VPN IP (Hetzner Cloud Firewall)" --expires 2027-06-01
+sudo kusabi accept list     # active / expiring soon / expired / stale
+sudo kusabi accept remove --rule ports/docker-ufw-bypass --resource "container perapilot_test-postgres-1 0.0.0.0:5432->5432/tcp"
+```
+
+Acceptances live in `/etc/kusabi/accept.yaml` (root only, mode 0600; a looser or symlinked file is refused). You can also edit it by hand:
+
+```yaml
+- rule: ports/docker-ufw-bypass
+  resource: "container perapilot_test-postgres-1 0.0.0.0:5432->5432/tcp"
+  reason: "Only reachable via VPN IP (Hetzner Cloud Firewall)"
+  expires: 2027-06-01
+```
+
+- `reason` and `expires` are required and `expires` may be at most one year ahead, so every decision gets reviewed again. An invalid entry (or one with an unknown field) is ignored with a warning; the rest of the file still applies.
+- Rule and resource must match exactly.
+- Accepted findings are not hidden: they are listed under "Accepted" at the end of the report with their reason and date. They do not count for `--fail-on` and are not sent as notifications. JSON output marks them with `"accepted": {"reason", "expires"}` and SARIF with a `suppressions` entry (`kind: external`).
+- When an acceptance expires the finding comes back with its normal severity, `(acceptance expired YYYY-MM-DD)` in its title, and is notified as new. kusabi warns 30 days before that, and points out acceptances that no longer match any finding (stale) so you can clean them up.
+- Without root the file cannot be read, so every finding is shown as open.
 
 ## Notifications (optional)
 

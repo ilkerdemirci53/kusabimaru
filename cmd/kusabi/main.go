@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/ilkerdemirci53/kusabimaru/internal/accept"
 	"github.com/ilkerdemirci53/kusabimaru/internal/cli"
 	"github.com/ilkerdemirci53/kusabimaru/internal/discovery"
 	"github.com/ilkerdemirci53/kusabimaru/internal/modules"
@@ -56,6 +57,7 @@ func run() int {
 		Stderr:      os.Stderr,
 		Providers:   notifiers,
 		NotifyStore: notify.DefaultStore(),
+		Accepts:     accept.DefaultStore(),
 		HTTPClient:  notify.NewHTTPClient(),
 		Updates:     updateChecker(),
 	})

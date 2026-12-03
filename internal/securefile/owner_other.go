@@ -1,6 +1,6 @@
 //go:build !unix
 
-package notify
+package securefile
 
 import (
 	"errors"
@@ -11,5 +11,5 @@ import (
 func ownerUID(fs.FileInfo) (int64, bool) { return 0, false }
 
 func openNoFollow(string) (*os.File, error) {
-	return nil, errors.New("notifications are only supported on Linux")
+	return nil, errors.New("secure files are only supported on Linux")
 }

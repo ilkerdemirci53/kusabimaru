@@ -1,16 +1,16 @@
 package ports
 
 import (
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ilkerdemirci53/kusabimaru/internal/report"
 )
 
 // category groups services that share a one-line fix in the "How to fix"
-// section. remedy is the full remediation for a host listener, formatted
-// with the port (%[1]d) and protocol (%[2]s), and must agree with fix.
+// section. remedy is the full remediation for a host listener, with {port}
+// and {proto} replaced; it must agree with fix.
 type category struct {
 	topic  string
 	fix    string
@@ -21,27 +21,27 @@ var (
 	catData = category{
 		topic:  "Databases, caches & registries",
 		fix:    "Keep internal (localhost / ClusterIP), or allow only trusted IPs",
-		remedy: "Bind it to 127.0.0.1 or ::1 if only local clients use it. Otherwise enable authentication and allow only trusted IPs, e.g. `ufw allow from <trusted-ip> to any port %[1]d proto %[2]s`.",
+		remedy: "Bind it to 127.0.0.1 or ::1 if only local clients use it. Otherwise enable authentication and allow only trusted IPs, e.g. `ufw allow from <trusted-ip> to any port {port} proto {proto}`.",
 	}
 	catControl = category{
 		topic:  "Control-plane & overlay ports",
 		fix:    "Never expose publicly; restrict to the private network",
-		remedy: "Never make this port reachable from the internet. Allow it only from the cluster's private network, in the provider firewall or with UFW (e.g. `ufw allow from 10.0.0.0/8 to any port %[1]d proto %[2]s`).",
+		remedy: "Never make this port reachable from the internet. Allow it only from the cluster's private network, in the provider firewall or with UFW (e.g. `ufw allow from 10.0.0.0/8 to any port {port} proto {proto}`).",
 	}
 	catKubeAPI = category{
 		topic:  "Kubernetes API",
 		fix:    "Allow only trusted IPs (admins, CI)",
-		remedy: "Allow only the IPs of admins and CI, e.g. `ufw allow from <admin-ip> to any port %[1]d proto %[2]s`, or reach the API through a VPN or an SSH tunnel.",
+		remedy: "Allow only the IPs of admins and CI, e.g. `ufw allow from <admin-ip> to any port {port} proto {proto}`, or reach the API through a VPN or an SSH tunnel.",
 	}
 	catSSH = category{
 		topic:  "SSH",
 		fix:    "Key-only auth; allow only trusted IPs where possible",
-		remedy: "Use key-only authentication (PasswordAuthentication no, PermitRootLogin prohibit-password) and, where possible, allow only trusted IPs, e.g. `ufw allow from <trusted-ip> to any port %[1]d proto %[2]s`.",
+		remedy: "Use key-only authentication (PasswordAuthentication no, PermitRootLogin prohibit-password) and, where possible, allow only trusted IPs, e.g. `ufw allow from <trusted-ip> to any port {port} proto {proto}`.",
 	}
 	catMetrics = category{
 		topic:  "Metrics exporters",
 		fix:    "Allow only your Prometheus server",
-		remedy: "Allow only your Prometheus server, e.g. `ufw allow from <prometheus-ip> to any port %[1]d proto %[2]s`, or bind the exporter to a private address.",
+		remedy: "Allow only your Prometheus server, e.g. `ufw allow from <prometheus-ip> to any port {port} proto {proto}`, or bind the exporter to a private address.",
 	}
 	catVPN = category{
 		topic:  "VPN",
@@ -51,7 +51,17 @@ var (
 	catOther = category{
 		topic:  "Other exposed ports",
 		fix:    "Bind to localhost if not needed externally, or allow only trusted IPs",
-		remedy: "If the service is only used locally, bind it to 127.0.0.1 or ::1. Otherwise allow only trusted sources, e.g. `ufw allow from <trusted-ip> to any port %[1]d proto %[2]s`.",
+		remedy: "If the service is only used locally, bind it to 127.0.0.1 or ::1. Otherwise allow only trusted sources, e.g. `ufw allow from <trusted-ip> to any port {port} proto {proto}`.",
+	}
+	catWeb = category{
+		topic:  "Web servers",
+		fix:    "Keep the web server and TLS config up to date",
+		remedy: "Keep the web server and its TLS configuration up to date, redirect HTTP to HTTPS and keep admin and status pages (such as /server-status or /nginx_status) private.",
+	}
+	catWebAlt = category{
+		topic:  "Other HTTP ports",
+		fix:    "Serve it through the reverse proxy on 443, or allow only trusted IPs",
+		remedy: "Serve it through the reverse proxy on 443, or allow only trusted IPs, e.g. `ufw allow from <trusted-ip> to any port {port} proto {proto}`.",
 	}
 	catIngressCtl = category{topic: "Ingress controller", fix: "Expected; serve HTTPS and keep it updated"}
 	catIngress    = category{topic: "Ingresses", fix: "Add TLS (e.g. cert-manager) and redirect HTTP to HTTPS"}
@@ -64,7 +74,7 @@ func (c category) hostRemedy(k portKey) string {
 	if r == "" {
 		r = catOther.remedy
 	}
-	return fmt.Sprintf(r, k.port, k.proto)
+	return strings.NewReplacer("{port}", strconv.Itoa(int(k.port)), "{proto}", k.proto).Replace(r)
 }
 
 // knownService describes a well-known port. To recognise a new service, add
@@ -134,10 +144,45 @@ var knownServices = []knownService{
 	{port: 22, proto: "tcp", name: "SSH", severity: report.SeverityLow, cat: catSSH,
 		risk:    "SSH is usually meant to be reachable, but it attracts constant brute-force attempts.",
 		aliases: []string{"ssh", "sshd"}},
+	{port: 80, proto: "tcp", name: "HTTP", severity: report.SeverityLow, cat: catWeb,
+		risk: "Plain HTTP is unencrypted; public web servers are probed constantly for outdated software and exposed admin pages."},
+	{port: 443, proto: "tcp", name: "HTTPS", severity: report.SeverityLow, cat: catWeb,
+		risk: "Public web servers are probed constantly for outdated software, weak TLS settings and exposed admin pages."},
+	{port: 443, proto: "udp", name: "HTTPS (QUIC)", severity: report.SeverityLow, cat: catWeb,
+		risk: "Public web servers are probed constantly for outdated software, weak TLS settings and exposed admin pages."},
+	{port: 8080, proto: "tcp", name: "HTTP (alt)", severity: report.SeverityMedium, cat: catWebAlt,
+		risk: "Port 8080 usually serves an admin panel, an application server or a development server, which are rarely hardened for public access."},
+	{port: 8443, proto: "tcp", name: "HTTPS (alt)", severity: report.SeverityMedium, cat: catWebAlt,
+		risk: "Port 8443 usually serves an admin panel or an application server, which are rarely hardened for public access."},
+	// A web server on any other port is recognised by its process or image
+	// name; port 0 never matches a port lookup.
+	{proto: "tcp", name: "HTTP", severity: report.SeverityMedium, cat: catWebAlt,
+		risk:    "A web server on a non-standard port is usually an admin panel, an application or a development server, which are rarely hardened for public access.",
+		aliases: webServers},
 	{port: 51820, proto: "udp", name: "WireGuard", severity: report.SeverityLow, cat: catVPN,
 		risk:    "WireGuard only answers authenticated peers, so this is usually intentional.",
 		aliases: []string{"wireguard"},
 		kernel:  "No process holds this socket: it belongs to a kernel WireGuard interface."},
+}
+
+// webServers are process and image names of common web servers and reverse
+// proxies.
+var webServers = []string{"nginx", "apache2", "httpd", "caddy", "haproxy", "traefik", "envoy"}
+
+// webPorts are the standard public HTTP(S) ports, where a web server is
+// expected rather than a risk.
+func webPort(k portKey) bool { return k.port == 80 || k.port == 443 }
+
+// publicWeb reclassifies a web service published on a non-standard port
+// (e.g. nginx with -p 8080:80): what matters is the port the world sees.
+func publicWeb(svc knownService, public portKey) knownService {
+	if svc.cat != catWeb || webPort(public) {
+		return svc
+	}
+	alt := svc
+	alt.severity, alt.cat = report.SeverityMedium, catWebAlt
+	alt.risk = "A web server on a non-standard port is usually an admin panel, an application or a development server, which are rarely hardened for public access."
+	return alt
 }
 
 // ignoredPorts are client sockets that look like listeners but accept no
@@ -149,7 +194,7 @@ var ignoredPorts = map[portKey]bool{
 
 func lookupPort(proto string, port uint16) (knownService, bool) {
 	for _, s := range knownServices {
-		if s.port == port && s.proto == proto {
+		if s.port != 0 && s.port == port && s.proto == proto {
 			return s, true
 		}
 	}
@@ -204,4 +249,15 @@ func imageName(image string) string {
 		image = image[:i]
 	}
 	return image
+}
+
+// notWeb drops web server matches from a candidate.
+func notWeb(c func() (knownService, bool)) func() (knownService, bool) {
+	return func() (knownService, bool) {
+		s, ok := c()
+		if ok && (s.cat == catWeb || s.cat == catWebAlt) {
+			return knownService{}, false
+		}
+		return s, ok
+	}
 }

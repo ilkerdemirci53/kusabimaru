@@ -14,6 +14,10 @@ sudo make install    # copy ./kusabi to /usr/local/bin/kusabi (mode 0755); PREFI
 sudo make uninstall  # remove it again
 ```
 
+With `--details` every finding is printed as a block of `Risk`, `Why`, `Fix` and `ID` lines,
+wrapped to at most 100 columns. Accepted findings (`internal/accept`) are applied after the
+modules ran and listed in their own section; modules never need to know about them.
+
 Terminal output is checked with golden files. After an intended change to the layout, run
 `go test ./internal/modules/ports -run TestGolden -update` and review the diff in `testdata/`.
 
@@ -30,12 +34,16 @@ Terminal output is checked with golden files. After an intended change to the la
    `env.Docker` and `env.Kubernetes` for daemons (nil when absent). Need something new?
    Add a small interface to `internal/discovery`, never call an SDK from a module.
 4. Return a `module.Result`:
-   - `Findings`: each with a stable `Rule` such as `<name>/<check>`, a clear `Title`, the
-     `Detail` explaining why it matters and an actionable `Remediation`. Fill `Summary`
+   - `Findings`: each with a stable `Rule` such as `<name>/<check>`, a clear `Title`, a
+     `Risk` (why this kind of issue is dangerous, 1-2 sentences), a `Why` (what makes it apply
+     on this host: firewall state, bind address, ...), an actionable `Remediation` and a
+     stable `Resource`. `Rule` and `Resource` together are the finding's ID: users accept a
+     finding with them (`kusabi accept add`), so do not put changing data (counters, times)
+     in the resource. Do not repeat a sentence across `Risk` and `Why`. Fill `Summary`
      (`Key`, `Name`, `Source`, `Location`, `FixTopic`, `Fix`) for the one-line terminal view;
      keep `Fix` short, it is shown once per topic under "How to fix".
    - `Notes`: context that applies to many findings (for example "no host firewall"), printed
-     once instead of repeated in every `Detail`.
+     once instead of repeated in every `Why`.
    - `OK`: the line shown when there is nothing to report, e.g. "No exposed ports found".
    Never style output yourself: the renderer in `internal/report` owns layout and colors
    (`report.Style` is the single palette).

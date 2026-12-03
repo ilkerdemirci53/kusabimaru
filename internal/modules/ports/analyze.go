@@ -114,10 +114,11 @@ func summary(key portKey, svc knownService, source, loc string) report.Summary {
 	return report.Summary{Key: key.String(), Name: svc.name, Source: source, Location: loc, FixTopic: svc.cat.topic, Fix: svc.cat.fix}
 }
 
+// joinSentences joins non-empty parts, dropping repeated ones.
 func joinSentences(parts ...string) string {
 	var out []string
 	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
+		if p = strings.TrimSpace(p); p != "" && !slices.Contains(out, p) {
 			out = append(out, p)
 		}
 	}
@@ -154,12 +155,12 @@ func containerFindings(containers []discovery.Container, fw *firewall.UFW, claim
 	out := make([]report.Finding, 0, len(groups))
 	for _, g := range groups {
 		claimed[g.key] = true
-		out = append(out, containerFinding(g, fw.Check(g.key.proto, g.key.port)))
+		out = append(out, containerFinding(g, fw))
 	}
 	return out
 }
 
-func containerFinding(g *containerPort, verdict firewall.Verdict) report.Finding {
+func containerFinding(g *containerPort, fw *firewall.UFW) report.Finding {
 	c := g.container
 	label := c.Name
 	if label == "" {
@@ -170,6 +171,7 @@ func containerFinding(g *containerPort, verdict firewall.Verdict) report.Finding
 		byPort(g.key.proto, int64(g.key.port)),
 		byName(g.key.proto, imageName(c.Image)),
 	)
+	svc = publicWeb(svc, g.key)
 	eps := make([]string, len(g.addrs))
 	for i, a := range g.addrs {
 		eps[i] = endpoint(a, g.key.port)
@@ -178,6 +180,9 @@ func containerFinding(g *containerPort, verdict firewall.Verdict) report.Finding
 	published := fmt.Sprintf("Container %s (image %s) publishes %s on %s.", label, c.Image, g.key, loc)
 	bindLocal := fmt.Sprintf("If it only needs local access, publish it on localhost instead (-p 127.0.0.1:%d:%d, or \"127.0.0.1:%d:%d\" in compose) and put a reverse proxy in front.",
 		g.key.port, g.containerPort, g.key.port, g.containerPort)
+	// Docker DNATs to the container port before the FORWARD chain, so route
+	// rules match the container port, not the published one.
+	routeAllow := fmt.Sprintf("`ufw route allow proto %s from <trusted-ip> to any port %d`", g.key.proto, g.containerPort)
 
 	f := report.Finding{
 		Module:      name,
@@ -185,30 +190,65 @@ func containerFinding(g *containerPort, verdict firewall.Verdict) report.Finding
 		Severity:    svc.severity,
 		Resource:    fmt.Sprintf("container %s %s->%d/%s", label, strings.Join(eps, ","), g.containerPort, g.key.proto),
 		Title:       fmt.Sprintf("Container %s publishes %s (%s) on %s", label, g.key, svc.name, loc),
-		Detail:      joinSentences(published, svc.risk),
+		Risk:        svc.risk,
+		Why:         published,
 		Remediation: bindLocal,
 		Summary:     summary(g.key, svc, "container "+label, loc),
 	}
-	switch verdict {
-	case firewall.VerdictDenied:
+	web := svc.cat == catWeb
+	verdict := fw.Check(g.key.proto, g.key.port)
+	route := fw.Route(g.key.proto, g.containerPort)
+	routeNote := ""
+	if r := fw.Route(g.key.proto, g.key.port); route == firewall.RouteAllowed || route == firewall.RouteLimited ||
+		r == firewall.RouteAllowed || r == firewall.RouteLimited {
+		routeNote = "A UFW route rule allows this port, but it has no effect because Docker's DOCKER-USER chain is not wired to UFW (see ufw-docker)."
+	}
+
+	switch {
+	case verdict == firewall.VerdictInactive:
+		// The module note already says that no firewall is active.
+		f.Remediation += " Otherwise restrict access in the DOCKER-USER iptables chain."
+	case verdict == firewall.VerdictUnknown:
+		f.Why = joinSentences(f.Why, "UFW is active but its rules could not be read, so kusabi cannot tell whether it filters this port.")
+	case fw.DockerIntegration:
+		f.Why = joinSentences(f.Why, fmt.Sprintf("UFW filters Docker traffic through the DOCKER-USER chain (ufw-docker), so route rules for the container port %d/%s decide who can connect.", g.containerPort, g.key.proto))
+		if route == firewall.RouteAllowed {
+			if web && webPort(g.key) {
+				f.Severity = report.SeverityInfo
+			}
+			f.Title += " (allowed by a UFW route rule)"
+			f.Why = joinSentences(f.Why, "A route rule allows it from any source.")
+			f.Remediation = joinSentences(bindLocal, "To keep it public but limited, allow only trusted sources with "+routeAllow+" and delete the rule that allows everyone.")
+			break
+		}
+		f.Severity = report.SeverityInfo
+		f.Title += ", filtered by UFW (ufw-docker)"
+		if route == firewall.RouteLimited {
+			f.Why = joinSentences(f.Why, "Route rules allow it only from specific sources.")
+		} else {
+			f.Why = joinSentences(f.Why, "No route rule allows it from any source, so connections from other hosts are dropped.")
+		}
+		f.Remediation = "Nothing to do while it stays filtered. To let a client in, allow only that source: " + routeAllow + "."
+	case verdict == firewall.VerdictDenied:
 		f.Rule = RuleDockerIgnoresUFW
 		f.Severity = max(svc.severity, report.SeverityHigh)
 		f.Title = fmt.Sprintf("Docker exposes %s (%s) although UFW does not allow it", g.key, svc.name)
-		f.Detail = joinSentences(published, svc.risk,
+		f.Why = joinSentences(published,
 			"UFW is active and does not allow this port, but Docker publishes ports with its own iptables rules "+
 				"(NAT to the DOCKER chain, then FORWARD), which are evaluated before UFW's INPUT rules. "+
-				"The port is therefore reachable from the internet even though `ufw status` suggests otherwise.")
-		f.Remediation = bindLocal + " To keep it public but filtered, add rules to the DOCKER-USER iptables chain " +
-			"(for example with the ufw-docker approach); allowing or denying the port in UFW alone has no effect."
+				"The port is therefore reachable from the internet even though `ufw status` suggests otherwise.", routeNote)
+		f.Remediation = bindLocal + " To keep it public but filtered, wire the DOCKER-USER iptables chain to UFW " +
+			"(for example with ufw-docker) and allow clients with " + routeAllow + "; allowing or denying the port in UFW alone has no effect."
 		f.Summary.FixTopic, f.Summary.Fix = catDockerUFW.topic, catDockerUFW.fix
-	case firewall.VerdictAllowed:
-		if !known {
+	case verdict == firewall.VerdictAllowed:
+		switch {
+		case web && webPort(g.key):
+			f.Severity = report.SeverityInfo
+		case !known:
 			f.Severity = report.SeverityLow
 		}
 		f.Title += " (allowed by UFW)"
-		f.Detail = joinSentences(f.Detail, "UFW allows this port, so the exposure looks intentional. Docker bypasses UFW, so later UFW changes will not restrict it.")
-	case firewall.VerdictInactive:
-		f.Remediation += " Otherwise restrict access in the DOCKER-USER iptables chain."
+		f.Why = joinSentences(f.Why, "UFW allows this port, so the exposure looks intentional. Docker bypasses UFW, so later UFW changes will not restrict it.", routeNote)
 	}
 	return f
 }
@@ -289,11 +329,13 @@ func serviceFindings(services []discovery.Service, claimed map[portKey]bool) []r
 				claimed[portKey{proto: proto, port: port16(p.Port)}] = true
 			}
 
+			// Service ports 80/443 are a convention for any HTTP backend, so they
+			// say nothing about what the service is.
 			svc, _ := classify(
-				byPort(proto, int64(p.Port)),
-				byPort(proto, int64(p.TargetPort)),
-				byName(proto, p.Name),
-				byName(proto, p.TargetPortName),
+				notWeb(byPort(proto, int64(p.Port))),
+				notWeb(byPort(proto, int64(p.TargetPort))),
+				notWeb(byName(proto, p.Name)),
+				notWeb(byName(proto, p.TargetPortName)),
 			)
 			target := strconv.Itoa(int(p.TargetPort))
 			if p.TargetPort == 0 {
@@ -308,12 +350,12 @@ func serviceFindings(services []discovery.Service, claimed map[portKey]bool) []r
 				}
 				key := portKey{proto: proto, port: port16(p.NodePort)}
 				f = report.Finding{
-					Rule:     RuleK8sNodePort,
-					Severity: svc.severity,
-					Resource: fmt.Sprintf("k8s service %s %s->%s", ref, key, target),
-					Title:    fmt.Sprintf("%s is exposed on every node via NodePort %s (%s)", svc.name, key, ref),
-					Detail: joinSentences(svc.risk,
-						"NodePort services accept traffic on this port on all node addresses, including public ones.", healthNote),
+					Rule:        RuleK8sNodePort,
+					Severity:    svc.severity,
+					Resource:    fmt.Sprintf("k8s service %s %s->%s", ref, key, target),
+					Title:       fmt.Sprintf("%s is exposed on every node via NodePort %s (%s)", svc.name, key, ref),
+					Risk:        svc.risk,
+					Why:         joinSentences("NodePort services accept traffic on this port on all node addresses, including public ones.", healthNote),
 					Remediation: "Use a ClusterIP service (reach it through an Ingress or kubectl port-forward), or allow only trusted sources to the NodePort range 30000-32767 in the node or provider firewall.",
 					Summary:     summary(key, svc, "NodePort", ref),
 				}
@@ -329,14 +371,16 @@ func serviceFindings(services []discovery.Service, claimed map[portKey]bool) []r
 					Severity:    svc.severity,
 					Resource:    fmt.Sprintf("k8s service %s %s->%s", ref, key, target),
 					Title:       fmt.Sprintf("%s is exposed through LoadBalancer %s (%s)", svc.name, key, ref),
-					Detail:      joinSentences(svc.risk, where, lbNote, healthNote),
+					Risk:        svc.risk,
+					Why:         joinSentences(where, lbNote, healthNote),
 					Remediation: "Restrict sources with spec.loadBalancerSourceRanges, serve HTTP through the ingress controller, or switch the service to ClusterIP if it does not need to be public.",
 					Summary:     summary(key, svc, "LoadBalancer", ref),
 				}
 				if isController && (key.port == 80 || key.port == 443) && proto == "tcp" {
 					f.Severity = report.SeverityInfo
 					f.Title = fmt.Sprintf("Ingress controller %s serves %s (%s)", controller, key, ref)
-					f.Detail = joinSentences("This is the cluster's ingress controller; exposing HTTP and HTTPS is expected.", lbNote, healthNote)
+					f.Risk = "This is the cluster's ingress controller; exposing HTTP and HTTPS is expected."
+					f.Why = joinSentences(where, lbNote, healthNote)
 					f.Remediation = "Keep the controller updated, redirect HTTP to HTTPS and serve TLS for every Ingress."
 					f.Summary.Name = controller
 					f.Summary.FixTopic, f.Summary.Fix = catIngressCtl.topic, catIngressCtl.fix
@@ -362,12 +406,13 @@ func ingressFindings(ingresses []discovery.Ingress) []report.Finding {
 			Severity: report.SeverityInfo,
 			Resource: "k8s ingress " + ref,
 			Title:    fmt.Sprintf("Ingress %s routes external traffic for %s", ref, hosts),
-			Detail:   "These hosts are served publicly by the ingress controller.",
+			Risk:     "These hosts are served publicly by the ingress controller.",
+			Why:      "A TLS section is configured, so the hosts are served over HTTPS.",
 			Summary:  report.Summary{Key: "443/tcp", Name: "ingress", Source: hosts, Location: ref},
 		}
 		if !in.TLS {
 			f.Severity = report.SeverityLow
-			f.Detail += " No TLS section is configured, so traffic may be served over plain HTTP."
+			f.Why = "No TLS section is configured, so traffic may be served over plain HTTP."
 			f.Remediation = "Add a tls section (for example with cert-manager) and redirect HTTP to HTTPS."
 			f.Summary.Key = "80/tcp"
 			f.Summary.FixTopic, f.Summary.Fix = catIngress.topic, catIngress.fix
@@ -428,6 +473,7 @@ func listenerFinding(g *hostPort, verdict firewall.Verdict, isRoot bool) report.
 		candidates = append(candidates, byName(g.key.proto, p))
 	}
 	svc, known := classify(candidates...)
+	svc = publicWeb(svc, g.key)
 
 	source, procs, kernelNote := sourceUnknown, "", ""
 	switch {
@@ -445,28 +491,50 @@ func listenerFinding(g *hostPort, verdict firewall.Verdict, isRoot bool) report.
 		eps[i] = endpoint(a, g.key.port)
 	}
 	loc := location(g.addrs)
+	bound := "It listens on " + strings.Join(eps, " and ")
+	if allInterfaces(g.addrs) {
+		bound += ", i.e. on every address of this host, public ones included."
+	} else {
+		bound += "."
+	}
+
+	title := fmt.Sprintf("%s listens on %s on %s", who(svc.name, source), g.key, loc)
+	web := svc.cat == catWeb || svc.cat == catWebAlt
+	if web && len(g.processes) > 0 {
+		title = fmt.Sprintf("%s serves %s on %s", source, svc.name, g.key)
+		if loc != allIfaces {
+			title += " on " + loc
+		}
+	}
 
 	f := report.Finding{
 		Module:      name,
 		Rule:        RuleHostListener,
 		Severity:    svc.severity,
 		Resource:    "host " + strings.Join(eps, ",") + procs,
-		Title:       fmt.Sprintf("%s listens on %s on %s", who(svc.name, source), g.key, loc),
-		Detail:      joinSentences(svc.risk, kernelNote),
+		Title:       title,
+		Risk:        svc.risk,
+		Why:         joinSentences(bound, kernelNote),
 		Remediation: svc.cat.hostRemedy(g.key),
 		Summary:     summary(g.key, svc, source, loc),
 	}
 	switch verdict {
+	case firewall.VerdictUnknown:
+		f.Why = joinSentences(f.Why, "UFW is active but its rules could not be read, so kusabi cannot tell whether it allows this port.")
 	case firewall.VerdictDenied:
 		f.Severity = report.SeverityInfo
 		f.Title += " (blocked by UFW)"
-		f.Detail = joinSentences(f.Detail, "UFW does not allow this port, so it should not be reachable from outside. Binding it to localhost removes the dependency on the firewall.")
+		f.Why = joinSentences(f.Why, "UFW does not allow this port, so it should not be reachable from outside. Binding it to localhost removes the dependency on the firewall.")
 	case firewall.VerdictAllowed:
-		if !known {
+		switch {
+		case svc.cat == catWeb:
+			// A public web server on 80/443 that UFW allows is intended.
+			f.Severity = report.SeverityInfo
+		case !known:
 			f.Severity = report.SeverityLow
 		}
 		f.Title += " (allowed by UFW)"
-		f.Detail = joinSentences(f.Detail, "UFW allows this port from any source, so the exposure looks intentional. Make sure the service is hardened and up to date.")
+		f.Why = joinSentences(f.Why, "UFW allows this port from any source, so the exposure looks intentional. Make sure the service is hardened and up to date.")
 	}
 	return f
 }

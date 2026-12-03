@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/ilkerdemirci53/kusabimaru/internal/accept"
 	"github.com/ilkerdemirci53/kusabimaru/internal/discovery"
 	"github.com/ilkerdemirci53/kusabimaru/internal/module"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify"
@@ -52,6 +54,11 @@ type Config struct {
 	Providers   []notify.Provider
 	NotifyStore *notify.Store
 	HTTPClient  *http.Client
+
+	// Accepts holds accepted risks; nil disables them.
+	Accepts *accept.Store
+	// Now is the clock (tests); nil means time.Now.
+	Now func() time.Time
 
 	// Updates is nil when update checks are impossible (no cache directory).
 	Updates *update.Checker
@@ -115,6 +122,7 @@ func NewRootCommand(cfg Config) *cobra.Command {
 	root.AddCommand(
 		newScanCommand(cfg, flags),
 		newNotifyCommand(cfg),
+		newAcceptCommand(cfg, flags),
 		newVersionCommand(cfg, flags),
 		newInstallTimerCommand(cfg),
 	)

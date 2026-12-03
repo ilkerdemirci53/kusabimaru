@@ -1,0 +1,84 @@
+kusabi ports · k3s-node-1
+
+! The acceptance of ports/k8s-nodeport · k8s service perapole-dev/postgres-nodeport 30432/tcp->5432
+  expired on 2026-11-30; the finding is reported again.
+! The acceptance of ports/host-listener · host 0.0.0.0:22,[::]:22 (sshd) expires on 2026-12-20 (in
+  17 days).
+! Stale acceptance: ports/docker-ufw-bypass · container old-db 0.0.0.0:5432->5432/tcp matches no
+  finding; remove it with: kusabi accept remove --rule ports/docker-ufw-bypass --resource "container
+  old-db 0.0.0.0:5432->5432/tcp"
+
+CRITICAL (2)
+  8472/udp  flannel VXLAN · kernel socket · all interfaces
+    Risk   VXLAN is unauthenticated: anyone who can reach it can inject packets into the pod
+           network.
+    Why    It listens on 0.0.0.0:8472, i.e. on every address of this host, public ones included. No
+           process holds this socket: it is the kernel's VXLAN tunnel endpoint used by flannel (k3s
+           pod network).
+    Fix    Never make this port reachable from the internet. Allow it only from the cluster's
+           private network, in the provider firewall or with UFW (e.g. `ufw allow from 10.0.0.0/8 to
+           any port 8472 proto udp`).
+    ID     ports/host-listener · host 0.0.0.0:8472
+
+  10250/tcp  kubelet · k3s-server · all interfaces
+    Risk   The kubelet API can run commands in every pod on this node.
+    Why    It listens on [::]:10250, i.e. on every address of this host, public ones included.
+    Fix    Never make this port reachable from the internet. Allow it only from the cluster's
+           private network, in the provider firewall or with UFW (e.g. `ufw allow from 10.0.0.0/8 to
+           any port 10250 proto tcp`).
+    ID     ports/host-listener · host [::]:10250 (k3s-server)
+
+HIGH (2)
+  9200/tcp  Elasticsearch · LoadBalancer · elastic/elasticsearch
+    Risk   The Elasticsearch HTTP API can read and delete every index; misconfigured clusters have
+           no authentication.
+    Why    LoadBalancer services are published on external addresses (203.0.113.10); on k3s the
+           built-in ServiceLB binds them on every node. NodePort 31920/tcp is allocated on every
+           node as well. The health check NodePort 30774/tcp (spec.healthCheckNodePort) is open on
+           every node too; it only reports whether the service has local endpoints.
+    Fix    Restrict sources with spec.loadBalancerSourceRanges, serve HTTP through the ingress
+           controller, or switch the service to ClusterIP if it does not need to be public.
+    ID     ports/k8s-loadbalancer · k8s service elastic/elasticsearch 9200/tcp->9200
+
+  30432/tcp  PostgreSQL · NodePort · perapole-dev/postgres-nodeport
+    Risk   An exposed PostgreSQL server invites password brute force and attacks on unpatched
+           versions.
+    Why    NodePort services accept traffic on this port on all node addresses, including public
+           ones. The acceptance of this finding (Migration window) expired on 2026-11-30.
+    Fix    Use a ClusterIP service (reach it through an Ingress or kubectl port-forward), or allow
+           only trusted sources to the NodePort range 30000-32767 in the node or provider firewall.
+    ID     ports/k8s-nodeport · k8s service perapole-dev/postgres-nodeport 30432/tcp->5432
+
+MEDIUM (1)
+  6443/tcp  Kubernetes API · k3s-server · all interfaces
+    Risk   The Kubernetes API requires authentication, but exposing it invites brute force and
+           attacks on API server vulnerabilities.
+    Why    It listens on [::]:6443, i.e. on every address of this host, public ones included.
+    Fix    Allow only the IPs of admins and CI, e.g. `ufw allow from <admin-ip> to any port 6443
+           proto tcp`, or reach the API through a VPN or an SSH tunnel.
+    ID     ports/host-listener · host [::]:6443 (k3s-server)
+
+LOW (1)
+  9100/tcp  node_exporter · node_exporter · all interfaces
+    Risk   node_exporter reveals detailed host information (versions, mounts, network) to anyone.
+    Why    It listens on [::]:9100, i.e. on every address of this host, public ones included.
+    Fix    Allow only your Prometheus server, e.g. `ufw allow from <prometheus-ip> to any port 9100
+           proto tcp`, or bind the exporter to a private address.
+    ID     ports/host-listener · host [::]:9100 (node_exporter)
+
++ 4 info (ingress, traefik) · use --all to show
+
+! No host firewall (UFW) found. Provider firewalls such as Hetzner Cloud Firewall may still block
+  these; kusabi can't see them.
+
+How to fix
+  Control-plane & overlay ports   Never expose publicly; restrict to the private network
+  Databases, caches & registries  Keep internal (localhost / ClusterIP), or allow only trusted IPs
+  Kubernetes API                  Allow only trusted IPs (admins, CI)
+  Metrics exporters               Allow only your Prometheus server
+
+Accepted (2)
+  ports/k8s-nodeport · k8s service perapole-dev/redis-nodeport 30379/tcp->6379 —… (until 2027-06-01)
+  ports/host-listener · host 0.0.0.0:22,[::]:22 (sshd) — Key-only auth, fail2ban (until 2026-12-20)
+
+10 findings · 2 accepted

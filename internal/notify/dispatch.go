@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -64,7 +65,10 @@ func Dispatch(ctx context.Context, store *Store, providers []Provider, client *h
 	var currentFindings []report.Finding
 	for _, f := range opts.Findings {
 		present[Fingerprint(f)] = true
-		if f.Severity < opts.Threshold {
+		// Accepted findings count as present, so accepting one does not send a
+		// "resolved" message, but they are left out of the state: once the
+		// acceptance expires they are reported as new.
+		if f.Accepted != nil || f.Severity < opts.Threshold {
 			continue
 		}
 		fp := Fingerprint(f)
@@ -90,6 +94,13 @@ func Dispatch(ctx context.Context, store *Store, providers []Provider, client *h
 		prev := state.Notifiers[name]
 		added, resolved := diff(prev, present, currentFindings, opts.Complete)
 		if len(added) == 0 && len(resolved) == 0 {
+			// Nothing to send, but findings that were accepted or dropped
+			// below the threshold are forgotten, so they are reported again
+			// if they come back.
+			if opts.Complete && len(prev) != len(current) {
+				state.Notifiers[name] = maps.Clone(current)
+				changed = true
+			}
 			continue
 		}
 		n, err := p.New(settings, client)

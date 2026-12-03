@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	"github.com/ilkerdemirci53/kusabimaru/internal/accept"
 	"github.com/ilkerdemirci53/kusabimaru/internal/discovery"
 	"github.com/ilkerdemirci53/kusabimaru/internal/module"
 	"github.com/ilkerdemirci53/kusabimaru/internal/notify"
@@ -78,6 +80,8 @@ func testConfig(t *testing.T, reg *module.Registry, stdout, stderr *bytes.Buffer
 			StateDir:  filepath.Join(base, "state"),
 			OwnerUID:  int64(os.Getuid()),
 		},
+		Accepts: &accept.Store{Dir: filepath.Join(base, "etc"), OwnerUID: int64(os.Getuid())},
+		Now:     func() time.Time { return testNow },
 	}
 }
 
@@ -218,7 +222,7 @@ func TestColorEnabled(t *testing.T) {
 
 func TestTableOutputFlagsAndColor(t *testing.T) {
 	findings := []report.Finding{
-		{Module: "fake", Rule: "fake/x", Severity: report.SeverityHigh, Title: "Redis exposed", Detail: "explained in depth",
+		{Module: "fake", Rule: "fake/x", Severity: report.SeverityHigh, Title: "Redis exposed", Risk: "explained in depth",
 			Summary: report.Summary{Key: "6379/tcp", Name: "Redis", Source: "redis-server", Location: "all interfaces", FixTopic: "Databases", Fix: "Bind to localhost"}},
 		{Module: "fake", Rule: "fake/y", Severity: report.SeverityInfo, Title: "ingress",
 			Summary: report.Summary{Key: "443/tcp", Name: "traefik", Source: "LoadBalancer", Location: "kube-system/traefik"}},

@@ -5,13 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/ilkerdemirci53/kusabimaru/internal/accept"
 	"github.com/ilkerdemirci53/kusabimaru/internal/discovery"
 	"github.com/ilkerdemirci53/kusabimaru/internal/module"
 	"github.com/ilkerdemirci53/kusabimaru/internal/report"
@@ -47,29 +51,20 @@ func runModules(ctx context.Context, command string, mods []module.Module, cfg C
 		}
 	}
 
-	env, err := cfg.Discover(ctx, discovery.Options{DockerSocket: flags.dockerSocket})
+	run, err := collect(ctx, cfg, flags, mods)
 	if err != nil {
-		return fmt.Errorf("discovery: %w", err)
+		return err
 	}
-	defer func() { _ = env.Close() }()
-
-	rep := report.Report{Command: command, Host: cfg.hostname(), ShowSections: command == "scan"}
+	rep := report.Report{Command: command, Host: cfg.hostname(), ShowSections: command == "scan", Sections: run.sections}
+	notes := slices.Concat(run.warnings, cfg.applyAcceptances(rep.Sections, run.complete))
 	// In the terminal report warnings are notes printed once; machine-readable
 	// output must stay clean, so they go to stderr instead.
 	if format == report.FormatTable {
-		rep.Notes = env.Warnings
+		rep.Notes = notes
 	} else {
-		cfg.warn(env.Warnings...)
+		cfg.warn(notes...)
 	}
-
-	var runErrs []error
-	for _, m := range mods {
-		res, err := runOne(ctx, m, env)
-		rep.Sections = append(rep.Sections, report.Section{Module: m.Name(), Findings: res.Findings, Notes: res.Notes, OK: res.OK})
-		if err != nil {
-			runErrs = append(runErrs, fmt.Errorf("%s: %w", m.Name(), err))
-		}
-	}
+	runErrs := run.errs
 	findings := rep.Findings()
 
 	opts := report.Options{
@@ -95,6 +90,63 @@ func runModules(ctx context.Context, command string, mods []module.Module, cfg C
 		return &ExitError{Code: ExitFindings}
 	}
 	return nil
+}
+
+// moduleRun is the raw outcome of running modules.
+type moduleRun struct {
+	sections []report.Section
+	// complete holds the modules that ran without error.
+	complete map[string]bool
+	warnings []string
+	errs     []error
+}
+
+// collect runs mods one after another against a single discovery.
+func collect(ctx context.Context, cfg Config, flags *globalFlags, mods []module.Module) (moduleRun, error) {
+	env, err := cfg.Discover(ctx, discovery.Options{DockerSocket: flags.dockerSocket})
+	if err != nil {
+		return moduleRun{}, fmt.Errorf("discovery: %w", err)
+	}
+	defer func() { _ = env.Close() }()
+
+	run := moduleRun{complete: map[string]bool{}, warnings: env.Warnings}
+	for _, m := range mods {
+		res, err := runOne(ctx, m, env)
+		// Cloned: acceptances are applied in place and must not leak into
+		// data the module keeps.
+		run.sections = append(run.sections, report.Section{Module: m.Name(), Findings: slices.Clone(res.Findings), Notes: res.Notes, OK: res.OK})
+		if err != nil {
+			run.errs = append(run.errs, fmt.Errorf("%s: %w", m.Name(), err))
+		} else {
+			run.complete[m.Name()] = true
+		}
+	}
+	return run, nil
+}
+
+// applyAcceptances marks accepted findings in place and returns notes about
+// the accepted risks. Problems with the file never hide findings: without a
+// usable file every finding stays open.
+func (cfg Config) applyAcceptances(sections []report.Section, complete map[string]bool) []string {
+	if cfg.Accepts == nil {
+		return nil
+	}
+	now := cfg.now()
+	entries, warnings, err := cfg.Accepts.Load(now)
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return []string{"Not running as root: accepted risks in " + cfg.Accepts.Path() + " are not applied."}
+	case err != nil:
+		return []string{fmt.Sprintf("Accepted risks are not applied: %v", err)}
+	}
+	return append(warnings, accept.Apply(sections, entries, func(m string) bool { return complete[m] }, now)...)
+}
+
+func (cfg Config) now() time.Time {
+	if cfg.Now != nil {
+		return cfg.Now()
+	}
+	return time.Now()
 }
 
 // runOne turns a module panic into an error so one buggy module cannot take

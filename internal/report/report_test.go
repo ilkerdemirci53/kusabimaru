@@ -10,7 +10,7 @@ import (
 func sampleFindings() []Finding {
 	return []Finding{
 		{Module: "ports", Rule: "ports/host-listener", Severity: SeverityMedium, Title: "sshd listens on 22/tcp", Resource: "host 0.0.0.0:22", Remediation: "bind to localhost"},
-		{Module: "ports", Rule: "ports/docker-ufw-bypass", Severity: SeverityHigh, Title: "Docker exposes 8080/tcp", Resource: "container \x1b[31mevil\x1b[0m\n", Detail: "x"},
+		{Module: "ports", Rule: "ports/docker-ufw-bypass", Severity: SeverityHigh, Title: "Docker exposes 8080/tcp", Resource: "container \x1b[31mevil\x1b[0m\n", Why: "x"},
 		{Module: "eol", Rule: "eol/not-implemented", Severity: SeverityInfo, Title: "not implemented"},
 	}
 }
@@ -183,5 +183,60 @@ func TestRenderRejectsInvalidInput(t *testing.T) {
 	}
 	if _, err := ParseFormat("yaml"); err == nil {
 		t.Error("expected error from ParseFormat")
+	}
+}
+
+func acceptedReport() Report {
+	r := sampleReport()
+	r.Sections[0].Findings[1].Accepted = &Acceptance{Reason: "VPN only", Expires: "2027-06-01"}
+	return r
+}
+
+func TestAcceptedFindingsDoNotFail(t *testing.T) {
+	r := acceptedReport()
+	if AnyAtLeast(r.Findings(), SeverityHigh) {
+		t.Error("an accepted high finding must not reach --fail-on high")
+	}
+	if !AnyAtLeast(r.Findings(), SeverityMedium) {
+		t.Error("open medium finding must still count")
+	}
+}
+
+func TestAcceptedInMachineOutput(t *testing.T) {
+	var buf bytes.Buffer
+	if err := Render(&buf, FormatJSON, acceptedReport(), Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `"accepted": {
+        "reason": "VPN only",
+        "expires": "2027-06-01"
+      }`) {
+		t.Errorf("JSON lacks the acceptance:\n%s", buf.String())
+	}
+	if strings.Count(buf.String(), `"accepted"`) != 1 {
+		t.Errorf("only accepted findings carry the field:\n%s", buf.String())
+	}
+
+	buf.Reset()
+	if err := Render(&buf, FormatSARIF, acceptedReport(), Options{}); err != nil {
+		t.Fatal(err)
+	}
+	var log sarifLog
+	if err := json.Unmarshal(buf.Bytes(), &log); err != nil {
+		t.Fatal(err)
+	}
+	var suppressed int
+	for _, res := range log.Runs[0].Results {
+		if len(res.Suppressions) == 0 {
+			continue
+		}
+		suppressed++
+		s := res.Suppressions[0]
+		if res.RuleID != "ports/docker-ufw-bypass" || s.Kind != "external" || s.Status != "accepted" || !strings.Contains(s.Justification, "VPN only") {
+			t.Errorf("suppression = %+v on %s", s, res.RuleID)
+		}
+	}
+	if suppressed != 1 {
+		t.Errorf("suppressed results = %d, want 1", suppressed)
 	}
 }

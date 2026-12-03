@@ -38,7 +38,7 @@ var validName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
 func isReserved(name string) bool {
 	switch name {
-	case "help", "completion", "version", "install-timer", "scan", "notify":
+	case "help", "completion", "version", "install-timer", "scan", "notify", "accept":
 		return true
 	}
 	return false
@@ -91,6 +91,6 @@ func NotImplemented(name string) report.Finding {
 		Rule:     name + "/not-implemented",
 		Severity: report.SeverityInfo,
 		Title:    fmt.Sprintf("The %s module is not implemented yet", name),
-		Detail:   "This module is registered so its command exists, but no checks run yet. See TODO.md for the plan.",
+		Why:      "This module is registered so its command exists, but no checks run yet. See TODO.md for the plan.",
 	}
 }

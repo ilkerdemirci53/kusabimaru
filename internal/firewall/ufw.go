@@ -19,7 +19,10 @@ const (
 	maxRuleLines    = 100000
 )
 
-var ufwRulePaths = []string{"etc/ufw/user.rules", "etc/ufw/user6.rules"}
+var (
+	ufwRulePaths  = []string{"etc/ufw/user.rules", "etc/ufw/user6.rules"}
+	ufwAfterPaths = []string{"etc/ufw/after.rules", "etc/ufw/after6.rules"}
+)
 
 // Verdict is UFW's decision for inbound traffic to a port from an arbitrary
 // source address.
@@ -44,11 +47,19 @@ type UFW struct {
 	// (normally because kusabi is not running as root).
 	RulesReadable bool
 	Rules         []Rule
+	// RouteRules are the "ufw route" (forward) rules.
+	RouteRules []Rule
+	// DockerIntegration is true when after.rules sends Docker's DOCKER-USER
+	// chain through UFW (the ufw-docker setup). Only then do route rules
+	// filter traffic to published container ports.
+	DockerIntegration bool
 }
 
-// Rule is one inbound user rule from /etc/ufw/user*.rules.
+// Rule is one user rule from /etc/ufw/user*.rules.
 type Rule struct {
 	Allow bool
+	// Route marks a forward rule ("ufw route ...").
+	Route bool
 	// Protocol is "tcp", "udp" or "any".
 	Protocol string
 	// Ports is empty when the rule matches any port.
@@ -96,7 +107,25 @@ func LoadUFW(fsys fs.FS) (*UFW, error) {
 		case err != nil:
 			return nil, fmt.Errorf("ufw: %w", err)
 		default:
-			u.Rules = append(u.Rules, rules...)
+			for _, r := range rules {
+				if r.Route {
+					u.RouteRules = append(u.RouteRules, r)
+				} else {
+					u.Rules = append(u.Rules, r)
+				}
+			}
+		}
+	}
+	for _, path := range ufwAfterPaths {
+		wired, err := dockerUserWired(fsys, path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, fs.ErrPermission):
+			// Unknown integration is treated as absent: Docker then bypasses
+			// UFW, which is the safe assumption.
+		case err != nil:
+			return nil, fmt.Errorf("ufw: %w", err)
+		default:
+			u.DockerIntegration = u.DockerIntegration || wired
 		}
 	}
 	return u, nil
@@ -124,6 +153,78 @@ func (u *UFW) Check(proto string, port uint16) Verdict {
 		return VerdictDenied
 	}
 	return VerdictAllowed
+}
+
+// RouteVerdict is UFW's decision for forwarded traffic, which is what
+// traffic to a published Docker port is once DOCKER-USER is wired to UFW.
+type RouteVerdict int
+
+// Possible route verdicts.
+const (
+	// RouteNone means no route rule matches.
+	RouteNone RouteVerdict = iota
+	// RouteLimited means route rules allow the port only from specific
+	// sources.
+	RouteLimited
+	// RouteAllowed means a route rule allows the port from any source.
+	RouteAllowed
+	// RouteDenied means a route rule denies the port for every source.
+	RouteDenied
+)
+
+// Route evaluates the route rules for proto/port, first match wins. port is
+// the destination port after Docker's DNAT, i.e. the container port.
+// Destination addresses are ignored: ufw-docker writes rules for container
+// IPs, which kusabi does not resolve.
+func (u *UFW) Route(proto string, port uint16) RouteVerdict {
+	if u == nil || !u.Enabled || !u.RulesReadable {
+		return RouteNone
+	}
+	limited := false
+	for _, r := range u.RouteRules {
+		if !r.matches(proto, port) {
+			continue
+		}
+		switch {
+		case !r.AnySource:
+			// Rules for specific sources do not decide traffic from
+			// everyone else.
+			limited = limited || r.Allow
+		case r.Allow:
+			return RouteAllowed
+		default:
+			if limited {
+				return RouteLimited
+			}
+			return RouteDenied
+		}
+	}
+	if limited {
+		return RouteLimited
+	}
+	return RouteNone
+}
+
+// dockerUserWired reports whether an after.rules file jumps from the
+// DOCKER-USER chain to UFW's forward chain or to ufw-docker's own chains.
+func dockerUserWired(fsys fs.FS, path string) (bool, error) {
+	wired := false
+	err := hostfs.ScanLines(fsys, path, maxRuleLines, func(line string) error {
+		f := strings.Fields(line)
+		if len(f) < 4 || (f[0] != "-A" && f[0] != "-I") || f[1] != "DOCKER-USER" {
+			return nil
+		}
+		for i := 2; i+1 < len(f); i++ {
+			if f[i] != "-j" && f[i] != "-g" {
+				continue
+			}
+			if t := f[i+1]; t == "ufw-user-forward" || strings.HasPrefix(t, "ufw-docker") {
+				wired = true
+			}
+		}
+		return nil
+	})
+	return wired, err
 }
 
 func (r Rule) matches(proto string, port uint16) bool {
@@ -187,18 +288,20 @@ func parseRulesFile(fsys fs.FS, path string) ([]Rule, error) {
 //	action proto dport dst sport src [dapp sapp] direction
 //
 // e.g. "allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in". It reports ok=false for
-// rules that do not filter inbound host traffic (outbound and route rules).
+// outbound rules, which never filter inbound or forwarded traffic. Route
+// rules ("route:allow ...") are returned with Route set.
 func parseTuple(s string) (Rule, bool, error) {
 	f := strings.Fields(s)
 	if len(f) != 7 && len(f) != 9 {
 		return Rule{}, false, fmt.Errorf("unexpected ufw tuple with %d fields", len(f))
 	}
 	action, direction := f[0], f[len(f)-1]
-	if strings.HasPrefix(action, "route:") || !strings.HasPrefix(direction, "in") {
+	var r Rule
+	action, r.Route = strings.CutPrefix(action, "route:")
+	if !r.Route && !strings.HasPrefix(direction, "in") {
 		return Rule{}, false, nil
 	}
 
-	var r Rule
 	switch base, _, _ := strings.Cut(action, "_"); base {
 	case "allow", "limit":
 		r.Allow = true

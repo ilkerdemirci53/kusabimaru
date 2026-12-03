@@ -360,3 +360,40 @@ func TestRedact(t *testing.T) {
 		t.Fatal("nil must stay nil")
 	}
 }
+
+// Accepted findings are not sent; accepting a notified finding does not
+// report it as resolved, and an expired acceptance is reported as new.
+func TestDispatchSkipsAcceptedFindings(t *testing.T) {
+	s := testStore(t)
+	if err := s.SaveConfig(&Config{Notifiers: map[string]Settings{"fake": {"url": hookURL}}}); err != nil {
+		t.Fatal(err)
+	}
+	var sent []Report
+	dispatch := func(findings ...report.Finding) {
+		t.Helper()
+		if w := Dispatch(t.Context(), s, []Provider{fakeProvider{sent: &sent}}, nil, DispatchOptions{
+			Findings: findings, Threshold: report.SeverityHigh, Complete: true, Hostname: "vps1"}); len(w) > 0 {
+			t.Fatal(w)
+		}
+	}
+	open := finding("ports/docker-ufw-bypass", "container db", report.SeverityHigh)
+	accepted := open
+	accepted.Accepted = &report.Acceptance{Reason: "VPN only", Expires: "2027-06-01"}
+
+	dispatch(accepted)
+	if len(sent) != 0 {
+		t.Fatalf("accepted finding was sent: %+v", sent)
+	}
+	dispatch(open) // acceptance expired
+	if len(sent) != 1 || len(sent[0].New) != 1 {
+		t.Fatalf("expired acceptance must be notified as new: %+v", sent)
+	}
+	dispatch(accepted) // accepted again
+	if len(sent) != 1 {
+		t.Fatalf("accepting a finding must not send a resolved message: %+v", sent)
+	}
+	dispatch(open)
+	if len(sent) != 2 || len(sent[1].New) != 1 {
+		t.Fatalf("expiring again must notify again: %+v", sent)
+	}
+}

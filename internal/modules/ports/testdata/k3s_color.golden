@@ -1,20 +1,20 @@
 [1mkusabi ports · k3s-node-1[0m
 
 [1;97;41mCRITICAL[0m (2)
-  [36m8472/udp[0m    [1mflannel VXLAN[0m    [2mkernel socket[0m   [2mall interfaces[0m
-  [36m10250/tcp[0m   [1mkubelet[0m          [2mk3s-server[0m      [2mall interfaces[0m
+  [36m8472/udp[0m    [1mflannel VXLAN[0m    kernel socket   all interfaces
+  [36m10250/tcp[0m   [1mkubelet[0m          k3s-server      all interfaces
 
 [1;31mHIGH[0m (3)
-  [36m9200/tcp[0m    [1mElasticsearch[0m    [2mLoadBalancer[0m    [2melastic/elasticsearch[0m
-  [36m30432/tcp[0m   [1mPostgreSQL[0m       [2mNodePort[0m        [2mperapole-dev/postgres-nodeport[0m
-  [36m30379/tcp[0m   [1mRedis[0m            [2mNodePort[0m        [2mperapole-dev/redis-nodeport[0m
+  [36m9200/tcp[0m    [1mElasticsearch[0m    LoadBalancer    elastic/elasticsearch
+  [36m30432/tcp[0m   [1mPostgreSQL[0m       NodePort        perapole-dev/postgres-nodeport
+  [36m30379/tcp[0m   [1mRedis[0m            NodePort        perapole-dev/redis-nodeport
 
 [33mMEDIUM[0m (1)
-  [36m6443/tcp[0m    [1mKubernetes API[0m   [2mk3s-server[0m      [2mall interfaces[0m
+  [36m6443/tcp[0m    [1mKubernetes API[0m   k3s-server      all interfaces
 
 [34mLOW[0m (2)
-  [36m22/tcp[0m      [1mSSH[0m              [2msshd[0m            [2mall interfaces[0m
-  [36m9100/tcp[0m    [1mnode_exporter[0m    [2mnode_exporter[0m   [2mall interfaces[0m
+  [36m22/tcp[0m      [1mSSH[0m              sshd            all interfaces
+  [36m9100/tcp[0m    [1mnode_exporter[0m    node_exporter   all interfaces
 
 [2m+ 4 info (ingress, traefik) · use --all to show[0m
 

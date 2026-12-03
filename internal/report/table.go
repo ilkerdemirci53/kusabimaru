@@ -9,13 +9,15 @@ import (
 	"unicode/utf8"
 )
 
-// DefaultWidth is used when the terminal width is unknown.
+// DefaultWidth is used when the terminal width is unknown. It is also the
+// maximum: longer lines are hard to read, however wide the terminal is.
 const DefaultWidth = 100
 
 const (
 	minWidth     = 40
 	indent       = "  "
-	detailIndent = "      "
+	labelIndent  = "    "
+	labelWidth   = 7 // "Risk" plus padding, so text starts in one column
 	columnGap    = 3
 	minColumn    = 4
 	maxInfoNames = 3
@@ -35,7 +37,7 @@ func renderTerminal(w io.Writer, r Report, opts Options) error {
 	if t.width <= 0 {
 		t.width = DefaultWidth
 	}
-	t.width = max(t.width, minWidth)
+	t.width = min(max(t.width, minWidth), DefaultWidth)
 
 	title := "kusabi " + r.Command
 	if r.Host != "" {
@@ -49,18 +51,34 @@ func renderTerminal(w io.Writer, r Report, opts Options) error {
 	}
 
 	total := 0
+	var accepted []Finding
 	for _, s := range r.Sections {
 		if r.ShowSections {
 			t.line(t.st.Bold(truncate("── "+s.Module+" ", t.width)) + t.st.Dim(strings.Repeat("─", max(0, min(t.width, 60)-utf8.RuneCountInString(s.Module)-4))))
 			t.line("")
 		}
-		t.section(s)
-		total += len(s.Findings)
+		var open []Finding
+		nAccepted := 0
+		for _, f := range s.Findings {
+			if f.Accepted != nil {
+				accepted = append(accepted, f)
+				nAccepted++
+			} else {
+				open = append(open, f)
+			}
+		}
+		s.Findings = open
+		t.section(s, nAccepted)
+		total += len(open)
 	}
+	t.accepted(accepted)
 
-	if total > 0 {
+	if total > 0 || len(accepted) > 0 {
 		summary := plural(total, "finding", "findings")
-		if !t.opts.Details {
+		if len(accepted) > 0 {
+			summary += fmt.Sprintf(" · %d accepted", len(accepted))
+		}
+		if !t.opts.Details && total > 0 {
 			summary += " · run with --details for full explanations"
 		}
 		t.line(t.st.Dim(truncate(summary, t.width)))
@@ -73,7 +91,9 @@ func (t *terminal) line(s string) {
 	_ = t.w.WriteByte('\n')
 }
 
-func (t *terminal) section(s Section) {
+// section prints one module's open findings; accepted ones are listed at
+// the end of the report.
+func (t *terminal) section(s Section, accepted int) {
 	findings := slices.Clone(s.Findings)
 	Sort(findings)
 
@@ -90,6 +110,9 @@ func (t *terminal) section(s Section) {
 		ok := s.OK
 		if ok == "" {
 			ok = "No issues found"
+		}
+		if accepted > 0 {
+			ok = fmt.Sprintf("No open findings (%d accepted)", accepted)
 		}
 		t.line(t.st.Success(truncate(ok, t.width-2)))
 		t.line("")
@@ -110,7 +133,8 @@ func (t *terminal) section(s Section) {
 	}
 }
 
-// groups prints visible findings grouped by severity, one aligned row each.
+// groups prints visible findings grouped by severity: one aligned row each,
+// or one labelled block each with --details.
 func (t *terminal) groups(findings []Finding) {
 	var rows [][]string
 	for _, f := range findings {
@@ -120,7 +144,6 @@ func (t *terminal) groups(findings []Finding) {
 	}
 	widths := fitColumns(rows, t.width-len(indent))
 
-	seenDetail := map[string]bool{}
 	for i := 0; i < len(findings); {
 		sev := findings[i].Severity
 		j := i
@@ -129,17 +152,19 @@ func (t *terminal) groups(findings []Finding) {
 		}
 		t.line(t.st.Severity(sev, strings.ToUpper(sev.String())) + fmt.Sprintf(" (%d)", j-i))
 		for _, f := range findings[i:j] {
-			if hasColumns(f) {
+			switch {
+			case t.opts.Details:
+				t.details(f)
+			case hasColumns(f):
 				t.row(rowCells(f), widths)
-			} else {
+			default:
 				// Findings without a summary are shown by their title.
 				t.line(indent + t.st.Bold(truncate(f.Title, t.width-len(indent))))
 			}
-			if t.opts.Details {
-				t.details(f, seenDetail)
-			}
 		}
-		t.line("")
+		if !t.opts.Details {
+			t.line("")
+		}
 		i = j
 	}
 }
@@ -154,7 +179,11 @@ func rowCells(f Finding) []string {
 	return []string{s.Key, s.Name, s.Source, s.Location}
 }
 
-var columnStyles = []func(Style, string) string{Style.Accent, Style.Bold, Style.Dim, Style.Dim}
+func plain(s string) string { return s }
+
+// Source and location stay in the normal color: dim text is unreadable on
+// many low-contrast themes.
+var columnStyles = []func(Style, string) string{Style.Accent, Style.Bold, Style.plain, Style.plain}
 
 // row pads cells before styling so escape codes never skew alignment.
 func (t *terminal) row(cells []string, widths []int) {
@@ -181,26 +210,98 @@ func (t *terminal) row(cells []string, widths []int) {
 	t.line(strings.TrimRight(b.String(), " "))
 }
 
-// details prints the full explanation under a row. Text already shown in
-// this section (shared explanations) is not repeated.
-func (t *terminal) details(f Finding, seen map[string]bool) {
-	plain := func(s string) string { return s }
-	if hasColumns(f) && f.Title != "" {
-		t.wrapped(detailIndent, "", f.Title, t.st.Bold)
+// details prints one finding as a labelled block followed by a blank line:
+//
+//	6443/tcp  Kubernetes API · k3s-server · all interfaces
+//	  Risk   ...
+//	  Why    ...
+//	  Fix    ...
+//	  ID     ports/host-listener · host [::]:6443
+func (t *terminal) details(f Finding) {
+	t.header(f)
+	t.labelled("Risk", f.Risk, plain)
+	if f.Why != f.Risk {
+		t.labelled("Why", f.Why, plain)
 	}
-	if f.Detail != "" && !seen[f.Detail] {
-		seen[f.Detail] = true
-		t.wrapped(detailIndent, "", f.Detail, plain)
+	t.labelled("Fix", f.Remediation, plain)
+	t.labelled("ID", findingID(f), t.st.Dim)
+	t.line("")
+}
+
+func findingID(f Finding) string {
+	if f.Resource == "" {
+		return f.Rule
 	}
-	if f.Remediation != "" && !seen[f.Remediation] {
-		seen[f.Remediation] = true
-		t.wrapped(detailIndent, "Fix: ", f.Remediation, plain)
+	return f.Rule + " · " + f.Resource
+}
+
+// header is "<key>  <name> · <source> · <location>"; only the trailing
+// source and location are shortened if the line is too long.
+func (t *terminal) header(f Finding) {
+	if !hasColumns(f) {
+		t.wrapped(indent, "", f.Title, t.st.Bold)
+		return
 	}
-	ref := f.Rule
-	if f.Resource != "" {
-		ref += " · " + f.Resource
+	s := f.Summary
+	var b strings.Builder
+	b.WriteString(indent)
+	room := t.width - len(indent)
+	if s.Key != "" {
+		key := truncate(s.Key, room)
+		b.WriteString(t.st.Accent(key) + "  ")
+		room -= utf8.RuneCountInString(key) + 2
 	}
-	t.wrapped(detailIndent, "", ref, t.st.Dim)
+	var parts []string
+	for _, p := range []string{s.Source, s.Location} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	name := truncate(s.Name, max(room, 0))
+	b.WriteString(t.st.Bold(name))
+	room -= utf8.RuneCountInString(name)
+	if len(parts) > 0 && s.Name != "" {
+		rest := truncate(" · "+strings.Join(parts, " · "), max(room, 0))
+		b.WriteString(rest)
+	} else if len(parts) > 0 {
+		b.WriteString(truncate(strings.Join(parts, " · "), max(room, 0)))
+	}
+	t.line(strings.TrimRight(b.String(), " "))
+}
+
+// labelled prints "<label>  <text>" with the label bold and every line of
+// the text starting in the same column.
+func (t *terminal) labelled(label, text string, style func(string) string) {
+	if text == "" {
+		return
+	}
+	hang := labelIndent + strings.Repeat(" ", labelWidth)
+	for i, l := range wrap(text, t.width-len(hang)) {
+		if i == 0 {
+			pad := strings.Repeat(" ", labelWidth-len(label))
+			t.line(labelIndent + t.st.Bold(label) + pad + style(l))
+		} else {
+			t.line(hang + style(l))
+		}
+	}
+}
+
+// accepted lists accepted findings, one dim line each, so an accepted risk
+// is never hidden.
+func (t *terminal) accepted(findings []Finding) {
+	if len(findings) == 0 {
+		return
+	}
+	Sort(findings)
+	t.line(t.st.Dim(fmt.Sprintf("Accepted (%d)", len(findings))))
+	for _, f := range findings {
+		// Shorten the text, never the expiry date.
+		until := " (until " + f.Accepted.Expires + ")"
+		room := t.width - len(indent) - utf8.RuneCountInString(until)
+		text := truncate(findingID(f)+" — "+f.Accepted.Reason, room) + until
+		t.line(t.st.Dim(indent + text))
+	}
+	t.line("")
 }
 
 // fixes prints the distinct one-line remediations of the visible findings.
